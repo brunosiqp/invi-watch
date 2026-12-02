@@ -67,6 +67,25 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(trace["status"], "failure")
         self.assertEqual(trace["errors"][0]["type"], "ConnectionError")
 
+    def test_engine_failures_never_escape(self):
+        class BrokenSTT(TextSTT):
+            def transcribe(self, pcm):
+                raise RuntimeError("out of memory")
+
+        class BrokenTTS(TextTTS):
+            def speak(self, text):
+                raise RuntimeError("voice failed")
+
+        gw = self.build(lambda q: BrainReply("fine", ["d"]))
+        gw.stt = BrokenSTT()
+        reply = gw.handle("ok-token", b"question")
+        self.assertFalse(reply.ok)
+        self.assertEqual(self.traces()[-1]["errors"][0]["message"], "out of memory")
+        gw.stt, gw.tts = TextSTT(), BrokenTTS()
+        reply = gw.handle("ok-token", b"question")
+        self.assertEqual((reply.text, reply.audio), ("fine", b""))  # text survives without sound
+        self.assertEqual(self.traces()[-1]["status"], "partial")
+
     def test_empty_speech(self):
         gw = self.build(lambda q: BrainReply("x", ["d"]))
         self.assertFalse(gw.handle("ok-token", b"   ").ok)

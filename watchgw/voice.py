@@ -72,18 +72,21 @@ def resample(pcm, src_rate, dst_rate=RATE):
 class FasterWhisperSTT:
     """Local speech-to-text on CPU."""
 
-    def __init__(self, model="base", language="pt", download_root=None):
+    def __init__(self, model="base", language="pt", download_root=None, vocabulary=()):
+        """`vocabulary`: names and terms the model should expect (product names, acronyms).
+        Without it, unknown names get heard as common words."""
         from faster_whisper import WhisperModel
         self.name = f"faster-whisper-{model}"
         self.language = language
+        self.hotwords = " ".join(vocabulary) or None
         self._model = WhisperModel(model, device="cpu", compute_type="int8",
                                    download_root=download_root)
 
     def transcribe(self, pcm):
         import numpy as np
         signal = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        segments, _ = self._model.transcribe(signal, language=self.language,
-                                             beam_size=1, vad_filter=True)
+        segments, _ = self._model.transcribe(signal, language=self.language, beam_size=1,
+                                             vad_filter=True, hotwords=self.hotwords)
         return " ".join(s.text.strip() for s in segments).strip()
 
 

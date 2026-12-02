@@ -101,8 +101,13 @@ class WatchServer:
 
     async def _answer(self, writer, credential, pcm, device):
         loop = asyncio.get_running_loop()
-        async with self._engine_lock:
-            reply = await loop.run_in_executor(None, self.gateway.handle, credential, pcm, device)
+        try:
+            async with self._engine_lock:
+                reply = await loop.run_in_executor(None, self.gateway.handle, credential, pcm, device)
+        except Exception:
+            log.exception("gateway failed on an utterance from %s", device)
+            await self._send(writer, Frame(FrameType.ERROR, b"internal error"))
+            return
         await self._send(writer, Frame(FrameType.TEXT, reply.text.encode()))
         for i in range(0, len(reply.audio), REPLY_CHUNK):
             await self._send(writer, Frame(FrameType.AUDIO_REPLY, reply.audio[i:i + REPLY_CHUNK]))

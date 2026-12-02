@@ -21,6 +21,7 @@ MSG_DENIED = "Access denied."
 MSG_NOT_UNDERSTOOD = "I did not catch that. Please repeat."
 MSG_TEACHING_SAVED = "Noted. It will be reviewed."
 MSG_BRAIN_DOWN = "I cannot reach the assistant right now."
+MSG_STT_FAILED = "I could not process the audio. Please try again."
 
 
 @dataclass
@@ -57,8 +58,13 @@ class Gateway:
         self.teach_prefixes = tuple(teach_prefixes)
 
     def _say(self, text, ok, trace):
-        audio = self._timed(trace, "Reply synthesized", lambda: self.tts.speak(text),
-                            lambda a: {"audio_bytes": len(a)})
+        try:
+            audio = self._timed(trace, "Reply synthesized", lambda: self.tts.speak(text),
+                                lambda a: {"audio_bytes": len(a)})
+        except Exception as exc:  # the text still reaches the screen without sound
+            trace.error(exc)
+            trace.finish("partial", "speech synthesis failed")
+            return Reply(False, text, b"", trace.id)
         return Reply(ok, text, audio, trace.id)
 
     def handle(self, credential, audio, device="watch"):
@@ -73,8 +79,14 @@ class Gateway:
                 return self._say(MSG_DENIED, False, trace)
             trace.input("person", person)
 
-            question = self._timed(trace, "Speech transcribed",
-                                   lambda: self.stt.transcribe(audio), lambda t: {"chars": len(t)})
+            try:
+                question = self._timed(trace, "Speech transcribed",
+                                       lambda: self.stt.transcribe(audio),
+                                       lambda t: {"chars": len(t)})
+            except Exception as exc:
+                trace.error(exc)
+                trace.finish("failure", "transcription failed")
+                return self._say(MSG_STT_FAILED, False, trace)
             if not question:
                 trace.decision("Empty speech", "ask_to_repeat")
                 trace.finish("partial", "no text")
