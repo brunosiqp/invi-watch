@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pio/
+build/
+
+# Local data and models never go to the public repo
+logs/
+*.jsonl
+*.onnx
+*.bin
+*.wav
+.voz-teste/
+modelos/
+vozes/
+.env
+*.key

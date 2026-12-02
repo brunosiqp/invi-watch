@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invi-watch"
+version = "0.1.0"
+description = "Open voice gateway and firmware plan for a self-controlled smartwatch (LILYGO T-Watch Ultra)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+voice = ["faster-whisper", "piper-tts", "numpy", "truststore"]
+
+[tool.setuptools]
+packages = ["watchgw"]
