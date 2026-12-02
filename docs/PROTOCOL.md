@@ -17,6 +17,11 @@ A frame is `type (1 byte) | payload length (4 bytes, big endian) | payload`. Max
 Flow: `HELLO`, then `AUDIO`* and `AUDIO_END`; the gateway answers `TEXT`, `AUDIO_REPLY`* and
 `DONE` (or `ERROR`). After `DONE`, the watch may send `FEEDBACK` with that run id.
 
+Limits the reference server enforces (and the firmware relies on): `HELLO` within 5 s of
+connecting, an utterance of at most 30 s of audio (960,000 bytes), idle connections closed after
+120 s, and answer audio sent in `AUDIO_REPLY` chunks of at most 8,192 bytes (so the watch needs
+only a small receive buffer). The firmware records at most 15 s per utterance.
+
 Rules: unknown types and oversized payloads are protocol errors and close the connection.
 The transport must be encrypted (TLS); the credential travels in `HELLO` only. The reference
 implementation is `watchgw/protocol.py`.

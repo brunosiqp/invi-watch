@@ -59,6 +59,11 @@ def duration(wav):
         return w.getnframes() / w.getframerate()
 
 
+def pcm_of(wav):
+    from watchgw.voice import wav_to_pcm
+    return wav_to_pcm(Path(wav).read_bytes())[0]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--models", nargs="+", default=["tiny", "base", "small"])
@@ -83,11 +88,11 @@ def main():
             start = time.perf_counter()
             stt = FasterWhisperSTT(model, "pt", args.download_root)
             load = time.perf_counter() - start
-            stt.transcribe(wavs[0][1].read_bytes())  # warm-up, not counted
+            stt.transcribe(pcm_of(wavs[0][1]))  # warm-up, not counted
             times, wers, audio = [], [], 0.0
             for phrase, wav in wavs:
                 start = time.perf_counter()
-                text = stt.transcribe(wav.read_bytes())
+                text = stt.transcribe(pcm_of(wav))
                 times.append(time.perf_counter() - start)
                 wers.append(word_error_rate(phrase, text))
                 audio += duration(wav)
@@ -100,13 +105,11 @@ def main():
             tts.speak("aquecimento")
             for phrase in phrases:
                 start = time.perf_counter()
-                out = tts.speak(phrase)
+                pcm = tts.speak(phrase)
                 took = time.perf_counter() - start
-                tmpwav = tmp / "t.wav"
-                tmpwav.write_bytes(out)
                 result["tts"].append({"engine": "piper", "chars": len(phrase),
                                       "synth_s": round(took, 2),
-                                      "audio_s": round(duration(tmpwav), 2)})
+                                      "audio_s": round(len(pcm) / 2 / 16000, 2)})
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

@@ -23,10 +23,28 @@
 6. **Human review before learning.** The queue only holds pending items.
 7. **No free text in traces.** Spoken text may contain personal or customer data.
 
+## Security model
+
+- Transport: TLS, with the watch pinning the gateway certificate (no public CA involved).
+- Identity: one token per person, stored only as a SHA-256 hash (`watchgw/auth.py`); revocable.
+- Unauthenticated connections get one `ERROR` and are closed before any audio is accepted.
+- Limits: 5 s to say HELLO, 30 s of audio per utterance, idle timeout. See PROTOCOL.md.
+- Learning: human decisions are append-only; nothing is rewritten or deleted.
+
+## Firmware layout
+
+`firmware/lib/watchproto/` has no hardware or Arduino dependency: the frame codec and parser
+(`protocol.h`) and the conversation state machine (`session.h`), which talks to hardware only
+through the `Io` interface. `firmware/test/host/` tests them on a PC against golden bytes
+generated from the Python protocol. Only `firmware/src/main.cpp` (the `WatchIo` class) is left
+for the device.
+
 ## Latency budget (the main risk)
 
-Measured on a laptop CPU: STT about 2 s (`base`), TTS under 1 s. The brain's time adds to that,
-so the brain should answer in seconds, with short answers and a model already loaded.
+Measured on a laptop CPU, end to end through TLS with real engines: about 1.9 s for a 4 to 5 s
+question (transcription about 1.35 s with `base`, synthesis the rest), before the brain answers.
+The brain's time adds to that, so the brain should answer in seconds, with short answers and a
+model already loaded.
 
 ## Open questions
 

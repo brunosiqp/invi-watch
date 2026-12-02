@@ -1,0 +1,71 @@
+"""Simulated watch: speaks the same protocol as the firmware will. Used for tests and demos."""
+
+import asyncio
+from dataclasses import dataclass
+
+from watchgw.protocol import Frame, FrameType, decode, encode, feedback, hello
+
+CHUNK = 3200  # 100 ms of PCM, like the firmware will send
+
+
+@dataclass
+class Answer:
+    text: str
+    audio: bytes
+    run_id: str
+
+
+class AccessDenied(Exception):
+    pass
+
+
+class SimulatedWatch:
+    def __init__(self, host, port, device, credential, ssl_context=None):
+        self.host, self.port, self.device, self.credential = host, port, device, credential
+        self.ssl_context = ssl_context
+        self._reader = self._writer = None
+        self._buffer = b""
+
+    async def connect(self):
+        self._reader, self._writer = await asyncio.open_connection(
+            self.host, self.port, ssl=self.ssl_context,
+            server_hostname=self.host if self.ssl_context else None)
+        await self._send(hello(self.device, self.credential))
+
+    async def close(self):
+        self._writer.close()
+
+    async def _send(self, frame):
+        self._writer.write(encode(frame))
+        await self._writer.drain()
+
+    async def _next(self, timeout=60):
+        while True:
+            frame, self._buffer = decode(self._buffer)
+            if frame:
+                return frame
+            data = await asyncio.wait_for(self._reader.read(65536), timeout)
+            if not data:
+                raise ConnectionResetError("server closed the connection")
+            self._buffer += data
+
+    async def ask(self, pcm, timeout=60):
+        """Send one utterance and collect TEXT + AUDIO_REPLY until DONE."""
+        for i in range(0, len(pcm), CHUNK):
+            await self._send(Frame(FrameType.AUDIO, pcm[i:i + CHUNK]))
+        await self._send(Frame(FrameType.AUDIO_END))
+        text, audio = "", bytearray()
+        while True:
+            frame = await self._next(timeout)
+            if frame.type == FrameType.TEXT:
+                text = frame.payload.decode()
+            elif frame.type == FrameType.AUDIO_REPLY:
+                audio += frame.payload
+            elif frame.type == FrameType.DONE:
+                return Answer(text, bytes(audio), frame.payload.decode())
+            elif frame.type == FrameType.ERROR:
+                message = frame.payload.decode()
+                raise AccessDenied(message) if "denied" in message else RuntimeError(message)
+
+    async def thumbs(self, positive, run_id):
+        await self._send(feedback(positive, run_id))

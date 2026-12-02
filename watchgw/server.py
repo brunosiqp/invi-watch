@@ -1,0 +1,95 @@
+"""Asyncio server speaking the watch protocol (docs/PROTOCOL.md), with optional TLS.
+
+One connection = one watch. Per connection: HELLO (authenticated), then any number of
+utterances (AUDIO* + AUDIO_END) and FEEDBACK frames. Engines are CPU bound, so utterances are
+served one at a time across all connections.
+"""
+
+import asyncio
+import logging
+
+from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, parse_feedback,
+                              parse_hello)
+
+log = logging.getLogger("watchgw")
+HELLO_TIMEOUT = 5.0
+IDLE_TIMEOUT = 120.0
+MAX_UTTERANCE = 30 * 16000 * 2  # 30 s of PCM
+REPLY_CHUNK = 8192              # bytes of PCM per AUDIO_REPLY frame (256 ms)
+
+
+class WatchServer:
+    def __init__(self, gateway, authenticate, hello_timeout=HELLO_TIMEOUT,
+                 idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE):
+        self.gateway, self.authenticate = gateway, authenticate
+        self.hello_timeout, self.idle_timeout = hello_timeout, idle_timeout
+        self.max_utterance = max_utterance
+        self._engine_lock = asyncio.Lock()
+        self._server = None
+
+    async def start(self, host="127.0.0.1", port=0, ssl_context=None):
+        self._server = await asyncio.start_server(self._connection, host, port, ssl=ssl_context)
+        return self._server.sockets[0].getsockname()[1]
+
+    async def close(self):
+        self._server.close()
+        await self._server.wait_closed()
+
+    async def _read_frame(self, reader, buffer, timeout):
+        while True:
+            frame, buffer = decode(buffer)
+            if frame:
+                return frame, buffer
+            data = await asyncio.wait_for(reader.read(65536), timeout)
+            if not data:
+                raise ConnectionResetError
+            buffer += data
+
+    @staticmethod
+    async def _send(writer, frame):
+        writer.write(encode(frame))
+        await writer.drain()
+
+    async def _connection(self, reader, writer):
+        buffer, credential, device, audio = b"", None, "watch", bytearray()
+        try:
+            frame, buffer = await self._read_frame(reader, buffer, self.hello_timeout)
+            if frame.type != FrameType.HELLO:
+                raise ProtocolError("HELLO expected first")
+            device, credential = parse_hello(frame)
+            if not self.authenticate(credential):
+                await self._send(writer, Frame(FrameType.ERROR, b"access denied"))
+                return
+            while True:
+                frame, buffer = await self._read_frame(reader, buffer, self.idle_timeout)
+                if frame.type == FrameType.AUDIO:
+                    audio += frame.payload
+                    if len(audio) > self.max_utterance:
+                        raise ProtocolError("utterance too long")
+                elif frame.type == FrameType.AUDIO_END:
+                    pcm, audio = bytes(audio), bytearray()
+                    await self._answer(writer, credential, pcm, device)
+                elif frame.type == FrameType.FEEDBACK:
+                    positive, run_id = parse_feedback(frame)
+                    self.gateway.thumbs(credential, run_id, positive)
+                else:
+                    raise ProtocolError(f"unexpected frame {frame.type.name}")
+        except (ConnectionResetError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+            pass
+        except ProtocolError as exc:
+            log.warning("protocol error from %s: %s", device, exc)
+            try:
+                await self._send(writer, Frame(FrameType.ERROR, str(exc).encode()))
+            except ConnectionError:
+                pass
+        finally:
+            writer.close()
+
+    async def _answer(self, writer, credential, pcm, device):
+        loop = asyncio.get_running_loop()
+        async with self._engine_lock:
+            reply = await loop.run_in_executor(None, self.gateway.handle, credential, pcm, device)
+        await self._send(writer, Frame(FrameType.TEXT, reply.text.encode()))
+        for i in range(0, len(reply.audio), REPLY_CHUNK):
+            await self._send(writer, Frame(FrameType.AUDIO_REPLY, reply.audio[i:i + REPLY_CHUNK]))
+        await self._send(writer, Frame(FrameType.DONE, (reply.run_id or "").encode()))

@@ -57,7 +57,9 @@ class Gateway:
         self.teach_prefixes = tuple(teach_prefixes)
 
     def _say(self, text, ok, trace):
-        return Reply(ok, text, self.tts.speak(text), trace.id)
+        audio = self._timed(trace, "Reply synthesized", lambda: self.tts.speak(text),
+                            lambda a: {"audio_bytes": len(a)})
+        return Reply(ok, text, audio, trace.id)
 
     def handle(self, credential, audio, device="watch"):
         with self.tracer.run("handle_voice", "event", device) as trace:

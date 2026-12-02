@@ -17,3 +17,5 @@ modelos/
 vozes/
 .env
 *.key
+certs/
+*.pem

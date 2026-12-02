@@ -3,9 +3,20 @@
 An open, self-controlled voice system for the **LILYGO T-Watch Ultra** (ESP32-S3): we own the
 firmware, the protocol and the gateway end to end, with no vendor cloud in the loop.
 
-> Status: early. The gateway, protocol and voice benchmark work and are tested on a PC with a
-> simulated watch. The firmware is a skeleton: the watch arrives in January 2027 and nothing
-> in `firmware/` has run on hardware yet.
+> Status: everything that does not need the watch works and is tested on a PC: protocol,
+> TLS server, per-person auth, real speech engines, review queue, and the firmware's protocol
+> and conversation logic (built and tested on the host). What has **not** run yet is anything
+> that touches the watch hardware (`WatchIo` in `firmware/src/main.cpp`): the T-Watch Ultra
+> arrives in January 2027.
+
+| Part | State |
+|---|---|
+| Protocol, Python and C++ (byte-identical, checked against golden vectors) | Done, tested |
+| TLS server, per-person tokens (hashed), limits and timeouts | Done, tested |
+| Simulated watch client, real STT/TTS end to end | Done: about 1.9 s per question, brain not included |
+| Review queue with append-only decisions and CLI | Done, tested |
+| Firmware protocol and conversation state machine | Done, host tests only |
+| Firmware hardware layer (mic, speaker, display, Wi-Fi/TLS) | Not started: needs the device |
 
 ## How it works
 
@@ -29,6 +40,15 @@ Docs: [architecture](docs/ARCHITECTURE.md) and [wire protocol](docs/PROTOCOL.md)
 
 ```
 python -m unittest discover -s tests -t .
+python tools/run_firmware_tests.py --cxx g++     # C++ host tests (any C++11 compiler)
+python tools/make_dev_cert.py certs/             # self-signed certificate the watch will pin
+python -m watchgw.review DATA_DIR list           # review what people taught by voice
+```
+
+End to end with real engines (watch simulator -> TLS -> faster-whisper -> Piper):
+
+```
+python tools/demo_e2e.py --voice voice.onnx --download-root models/
 ```
 
 Measure speech engines on your machine (needs `pip install .[voice]`):
