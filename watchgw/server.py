@@ -58,7 +58,7 @@ class WatchServer:
                 raise ProtocolError("HELLO expected first")
             device, credential = parse_hello(frame)
             if not self.authenticate(credential):
-                await self._send(writer, Frame(FrameType.ERROR, b"access denied"))
+                await self._reject(reader, writer, b"access denied")
                 return
             while True:
                 frame, buffer = await self._read_frame(reader, buffer, self.idle_timeout)
@@ -79,11 +79,25 @@ class WatchServer:
         except ProtocolError as exc:
             log.warning("protocol error from %s: %s", device, exc)
             try:
-                await self._send(writer, Frame(FrameType.ERROR, str(exc).encode()))
+                await self._reject(reader, writer, str(exc).encode())
             except ConnectionError:
                 pass
         finally:
             writer.close()
+
+    async def _reject(self, reader, writer, message):
+        """Send ERROR, then let the peer finish what it is sending. Closing at once makes the OS
+        reset the connection and the peer would never see the message."""
+        await self._send(writer, Frame(FrameType.ERROR, message))
+        try:
+            await asyncio.wait_for(self._discard(reader), 1.0)
+        except (asyncio.TimeoutError, ConnectionError):
+            pass
+
+    @staticmethod
+    async def _discard(reader):
+        while await reader.read(65536):
+            pass
 
     async def _answer(self, writer, credential, pcm, device):
         loop = asyncio.get_running_loop()

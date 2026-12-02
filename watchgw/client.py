@@ -51,9 +51,12 @@ class SimulatedWatch:
 
     async def ask(self, pcm, timeout=60):
         """Send one utterance and collect TEXT + AUDIO_REPLY until DONE."""
-        for i in range(0, len(pcm), CHUNK):
-            await self._send(Frame(FrameType.AUDIO, pcm[i:i + CHUNK]))
-        await self._send(Frame(FrameType.AUDIO_END))
+        try:
+            for i in range(0, len(pcm), CHUNK):
+                await self._send(Frame(FrameType.AUDIO, pcm[i:i + CHUNK]))
+            await self._send(Frame(FrameType.AUDIO_END))
+        except ConnectionError:
+            pass  # the server may have refused us mid-send: its ERROR frame explains why
         text, audio = "", bytearray()
         while True:
             frame = await self._next(timeout)
