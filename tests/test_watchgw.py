@@ -97,6 +97,34 @@ class GatewayTest(unittest.TestCase):
         self.assertFalse(gw.thumbs("nope", reply.run_id, True))
         self.assertEqual([i["kind"] for i in self.queue.pending()], ["thumbs_down"])
 
+    def test_voice_speaks_the_start_and_points_to_the_screen(self):
+        from watchgw.gateway import for_voice
+        see = "The rest is on the screen."
+        self.assertEqual(for_voice("Short answer.", see), "Short answer.")  # spoken whole
+        long = "First sentence here. Second sentence here. " + "More words in a long tail. " * 10
+        spoken = for_voice(long, see, limit=60)
+        self.assertEqual(spoken, "First sentence here. Second sentence here. " + see)
+        one_long = "word " * 80
+        cut = for_voice(one_long, see, limit=40)
+        self.assertTrue(cut.endswith("... " + see) and len(cut) < 40 + len(see) + 5)
+
+    def test_gateway_speaks_less_than_it_shows(self):
+        spoken = []
+
+        class RecordingTTS(TextTTS):
+            def speak(self, text):
+                spoken.append(text)
+                return super().speak(text)
+
+        answer = "Sentence one is here. " * 8
+        gw = self.build(lambda q: BrainReply(answer, ["d"]))
+        gw.tts, gw.voice_limit = RecordingTTS(), 50
+        reply = gw.handle("ok-token", b"question")
+        self.assertGreater(len(reply.text), 100)           # screen has it all
+        self.assertLess(len(spoken[0]), 80)                # voice does not
+        self.assertTrue(spoken[0].endswith("The rest is on the screen."))
+        self.assertTrue(any("shortened" in str(s.get("decision", "")) for s in self.traces()[-1]["steps"]))
+
     def test_for_wrist(self):
         short = for_wrist("A full sentence. " * 30)
         self.assertLessEqual(len(short), SCREEN_LIMIT)

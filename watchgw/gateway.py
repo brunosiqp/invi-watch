@@ -3,25 +3,46 @@
 The gateway knows nothing about any specific assistant. You plug in four things:
 - authenticate(credential) -> person id or None (never keep credentials here);
 - brain(question) -> BrainReply (your assistant, RAG, LLM, anything);
-- a tracer (see trace.py) and a review queue (see review.py).
+- a tracer and a review queue (see trace.py and review.py).
+
+The screen gets the answer in full (up to SCREEN_LIMIT characters); the voice gets only its
+first sentences (up to VOICE_LIMIT) and says the rest is on screen. Listening is slow.
 
 Free text (what was said, what was answered) is never written to traces: only sizes,
 decisions and metrics.
 """
 
+import re
 import time
 from dataclasses import dataclass, field
 
 from watchgw.review import JsonlReviewQueue
 
 SCREEN_LIMIT = 240  # characters that fit comfortably on the watch screen
+VOICE_LIMIT = 160   # characters worth listening to (about 10 s of speech)
 TEACH_PREFIXES = ("ensina", "aprende", "anota que", "lembra que",  # pt-BR
                   "teach", "remember that", "note that")
-MSG_DENIED = "Access denied."
-MSG_NOT_UNDERSTOOD = "I did not catch that. Please repeat."
-MSG_TEACHING_SAVED = "Noted. It will be reviewed."
-MSG_BRAIN_DOWN = "I cannot reach the assistant right now."
-MSG_STT_FAILED = "I could not process the audio. Please try again."
+
+
+@dataclass(frozen=True)
+class Messages:
+    """What the watch says on its own. Replace with your language."""
+    denied: str = "Access denied."
+    not_understood: str = "I did not catch that. Please repeat."
+    teaching_saved: str = "Noted. It will be reviewed."
+    brain_down: str = "I cannot reach the assistant right now."
+    stt_failed: str = "I could not process the audio. Please try again."
+    see_screen: str = "The rest is on the screen."
+
+
+PT_BR = Messages(
+    denied="Acesso negado.",
+    not_understood="Não entendi. Pode repetir?",
+    teaching_saved="Anotado. Vai para revisão.",
+    brain_down="Estou sem conexão com o assistente agora.",
+    stt_failed="Não consegui processar o áudio. Tente de novo.",
+    see_screen="O resto está na tela.",
+)
 
 
 @dataclass
@@ -34,14 +55,18 @@ class BrainReply:
 @dataclass
 class Reply:
     ok: bool
-    text: str
-    audio: bytes
+    text: str          # what goes on the screen
+    audio: bytes       # what is spoken (may be shorter than the text)
     run_id: str | None = None
+
+
+def _collapse(text):
+    return " ".join(text.split())
 
 
 def for_wrist(text, limit=SCREEN_LIMIT):
     """Short text for a small screen: collapse whitespace, cut at a sentence end if possible."""
-    text = " ".join(text.split())
+    text = _collapse(text)
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -49,18 +74,37 @@ def for_wrist(text, limit=SCREEN_LIMIT):
     return cut[:end + 1] if end > limit // 2 else cut.rstrip() + "..."
 
 
+def for_voice(text, see_screen, limit=VOICE_LIMIT):
+    """What to say out loud: the first whole sentences that fit in `limit`, then a pointer to
+    the screen. Short answers are spoken in full."""
+    text = _collapse(text)
+    if len(text) <= limit:
+        return text
+    spoken = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        candidate = f"{spoken} {sentence}".strip()
+        if len(candidate) > limit:
+            break
+        spoken = candidate
+    if not spoken:  # one very long sentence: cut it
+        spoken = text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return f"{spoken} {see_screen}"
+
+
 class Gateway:
     def __init__(self, stt, tts, brain, authenticate, tracer, queue=None, queue_folder=None,
-                 teach_prefixes=TEACH_PREFIXES):
+                 teach_prefixes=TEACH_PREFIXES, messages=Messages(), voice_limit=VOICE_LIMIT):
         self.stt, self.tts, self.brain = stt, tts, brain
         self.authenticate, self.tracer = authenticate, tracer
         self.queue = queue or JsonlReviewQueue(queue_folder or ".")
         self.teach_prefixes = tuple(teach_prefixes)
+        self.messages, self.voice_limit = messages, voice_limit
 
-    def _say(self, text, ok, trace):
+    def _say(self, text, ok, trace, spoken=None):
+        spoken = spoken if spoken is not None else text
         try:
-            audio = self._timed(trace, "Reply synthesized", lambda: self.tts.speak(text),
-                                lambda a: {"audio_bytes": len(a)})
+            audio = self._timed(trace, "Reply synthesized", lambda: self.tts.speak(spoken),
+                                lambda a: {"audio_bytes": len(a), "spoken_chars": len(spoken)})
         except Exception as exc:  # the text still reaches the screen without sound
             trace.error(exc)
             trace.finish("partial", "speech synthesis failed")
@@ -68,6 +112,7 @@ class Gateway:
         return Reply(ok, text, audio, trace.id)
 
     def handle(self, credential, audio, device="watch"):
+        m = self.messages
         with self.tracer.run("handle_voice", "event", device) as trace:
             trace.input("stt", self.stt.name)
             trace.input("tts", self.tts.name)
@@ -76,7 +121,7 @@ class Gateway:
             if not person:
                 trace.decision("Credential refused", "per_person_authentication")
                 trace.finish("ignored", "access denied")
-                return self._say(MSG_DENIED, False, trace)
+                return self._say(m.denied, False, trace)
             trace.input("person", person)
 
             try:
@@ -86,16 +131,16 @@ class Gateway:
             except Exception as exc:
                 trace.error(exc)
                 trace.finish("failure", "transcription failed")
-                return self._say(MSG_STT_FAILED, False, trace)
+                return self._say(m.stt_failed, False, trace)
             if not question:
                 trace.decision("Empty speech", "ask_to_repeat")
                 trace.finish("partial", "no text")
-                return self._say(MSG_NOT_UNDERSTOOD, False, trace)
+                return self._say(m.not_understood, False, trace)
 
             if question.lower().startswith(self.teach_prefixes):
                 self.queue.add("teaching", person, trace.id, question)
                 trace.decision("Speech treated as teaching", "teaching_goes_to_review")
-                return self._say(MSG_TEACHING_SAVED, True, trace)
+                return self._say(m.teaching_saved, True, trace)
 
             try:
                 answer = self._timed(trace, "Brain answered", lambda: self.brain(question),
@@ -103,14 +148,18 @@ class Gateway:
             except Exception as exc:
                 trace.error(exc)
                 trace.finish("failure", "brain unavailable")
-                return self._say(MSG_BRAIN_DOWN, False, trace)
+                return self._say(m.brain_down, False, trace)
             for name, value in answer.metrics.items():
                 trace.metric(name, value)
             if not answer.sources:
                 self.queue.add("unanswered", person, trace.id, question)
                 trace.decision("Answer without sources: question queued for review",
                                "no_source_becomes_pending")
-            return self._say(for_wrist(answer.text), True, trace)
+            screen = for_wrist(answer.text)
+            spoken = for_voice(screen, m.see_screen, self.voice_limit)
+            if spoken != screen:
+                trace.decision("Spoken answer shortened", "voice_speaks_first_sentences")
+            return self._say(screen, True, trace, spoken)
 
     @staticmethod
     def _timed(trace, description, call, data):
