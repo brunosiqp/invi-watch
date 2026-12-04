@@ -1,4 +1,4 @@
-# invi-watch
+﻿# invi-watch
 
 An open, self-controlled voice system for the **LILYGO T-Watch Ultra** (ESP32-S3): we own the
 firmware, the protocol and the gateway end to end, with no vendor cloud in the loop.
@@ -13,7 +13,7 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 |---|---|
 | Protocol, Python and C++ (byte-identical, checked against golden vectors) | Done, tested |
 | TLS server, per-person tokens (hashed), limits and timeouts | Done, tested |
-| Simulated watch client, real STT/TTS end to end | Done: about 1.9 s per question, brain not included |
+| Simulated watch client, real STT/TTS end to end | Done: about 1.9 s per question with speech only; 8 to 19 s with the real local assistant (the brain dominates) |
 | Review queue with append-only decisions and CLI | Done, tested |
 | Firmware protocol and conversation state machine | Done, host tests only |
 | Firmware hardware layer (mic, speaker, display, Wi-Fi/TLS) | Not started: needs the device |
