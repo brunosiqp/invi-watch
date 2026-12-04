@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 voice = ["faster-whisper", "piper-tts", "numpy", "truststore"]
+mic = ["sounddevice", "numpy"]
 
 [tool.setuptools]
 packages = ["watchgw"]
