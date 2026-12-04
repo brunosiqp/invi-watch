@@ -34,7 +34,8 @@ Watch (ESP32-S3)            Gateway (your PC / server)               Your "brain
   questions go to a review queue. Nothing becomes knowledge on its own.
 - **Privacy by default.** Traces hold sizes, decisions and metrics, never what was said.
 
-Docs: [architecture](docs/ARCHITECTURE.md) and [wire protocol](docs/PROTOCOL.md).
+Docs: [architecture](docs/ARCHITECTURE.md), [wire protocol](docs/PROTOCOL.md) and the
+[first day with the watch](docs/BRING-UP.md).
 
 ## Try it (no hardware)
 
@@ -43,6 +44,12 @@ python -m unittest discover -s tests -t .
 python tools/run_firmware_tests.py --cxx g++     # C++ host tests (any C++11 compiler)
 python tools/make_dev_cert.py certs/             # self-signed certificate the watch will pin
 python -m watchgw.review DATA_DIR list           # review what people taught by voice
+```
+
+Talk to the gateway with your own voice from the PC (push to talk, `pip install .[mic]`):
+
+```
+python tools/talk.py --port 8443 --cafile certs/gateway.pem
 ```
 
 End to end with real engines (watch simulator -> TLS -> faster-whisper -> Piper):
