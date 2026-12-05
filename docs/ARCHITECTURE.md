@@ -1,4 +1,4 @@
-# Architecture
+﻿# Architecture
 
 ## Parts
 
@@ -51,3 +51,8 @@ model already loaded.
 - Trigger: touch, wake word or hardware button.
 - Transport: raw TLS socket or WebSocket.
 - Audio return: stream PCM chunks (lower latency) or one WAV.
+
+## Spoken commands
+
+Some utterances should not reach the brain. A Command(name, phrases, run) matches only when the whole utterance equals one of its phrases (lowercase, no accents or punctuation), so real questions are never hijacked. Built in: epeat (says the last answer again, kept in memory only). Plug your own through Gateway(commands=[...]), for example a status report. Commands are traced by name, never by what was said.
+

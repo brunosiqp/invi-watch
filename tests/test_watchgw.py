@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from watchgw.gateway import BrainReply, Gateway, SCREEN_LIMIT, for_wrist
+from watchgw.gateway import BrainReply, Command, Gateway, SCREEN_LIMIT, for_wrist
 from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, feedback, hello,
                               parse_feedback, parse_hello)
 from watchgw.review import JsonlReviewQueue
@@ -44,6 +44,45 @@ class GatewayTest(unittest.TestCase):
         self.assertFalse(gw.handle("nope", b"hi").ok)
         self.assertEqual(calls, [])
         self.assertEqual(self.traces()[0]["status"], "ignored")
+
+    def test_repeat_command_skips_brain_and_repeats_last_answer(self):
+        calls = []
+
+        def brain(q):
+            calls.append(q)
+            return BrainReply("First answer.", ["doc"], {})
+        gw = self.build(brain)
+        self.assertEqual(gw.handle("ok-token", b"Nothing before").text, "First answer.")
+        again = gw.handle("ok-token", "Repete, por favor?".encode())
+        self.assertEqual(again.text, "First answer.")  # not exact: falls to the brain
+        self.assertEqual(len(calls), 2)
+        again = gw.handle("ok-token", "Repete!".encode())
+        self.assertEqual((again.text, len(calls)), ("First answer.", 2))
+
+    def test_repeat_with_nothing_said_yet(self):
+        gw = self.build(lambda q: self.fail("brain must not be called"))
+        self.assertIn("nothing to repeat", gw.handle("ok-token", b"again").text.lower())
+
+    def test_custom_command_runs_and_trace_has_no_text(self):
+        gw = Gateway(TextSTT(), TextTTS(), lambda q: self.fail("brain"), authenticate,
+                     JsonlTracer(self._folder()), JsonlReviewQueue(self.folder),
+                     commands=[Command("status", ("qual o status", "status"), lambda person: "All green.")])
+        self.assertEqual(gw.handle("ok-token", "Qual o status?".encode()).text, "All green.")
+        self.assertNotIn("status?", json.dumps(self.traces()))
+
+    def test_failing_command_does_not_crash(self):
+        def boom(person):
+            raise RuntimeError("x")
+        gw = Gateway(TextSTT(), TextTTS(), lambda q: self.fail("brain"), authenticate,
+                     JsonlTracer(self._folder()), JsonlReviewQueue(self.folder),
+                     commands=[Command("status", ("status",), boom)])
+        self.assertFalse(gw.handle("ok-token", b"status").ok)
+
+    def _folder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        return self.folder
 
     def test_teaching_is_queued_as_pending(self):
         calls = []

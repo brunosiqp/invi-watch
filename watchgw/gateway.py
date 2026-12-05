@@ -14,6 +14,7 @@ decisions and metrics.
 
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 
 from watchgw.review import JsonlReviewQueue
@@ -22,6 +23,27 @@ SCREEN_LIMIT = 240  # characters that fit comfortably on the watch screen
 VOICE_LIMIT = 160   # characters worth listening to (about 10 s of speech)
 TEACH_PREFIXES = ("ensina", "aprende", "anota que", "lembra que",  # pt-BR
                   "teach", "remember that", "note that")
+
+
+REPEAT_PHRASES = ("repete", "repita", "repete isso", "de novo", "fala de novo",  # pt-BR
+                  "repeat", "say that again", "again")
+
+
+@dataclass(frozen=True)
+class Command:
+    """A spoken command that skips the brain. It only matches when the WHOLE utterance equals
+    one of `phrases` (after lowercasing and dropping accents and punctuation), so a real
+    question that merely contains the word is never hijacked.
+    run(person) -> text to show and speak; it must not keep what was said."""
+    name: str
+    phrases: tuple
+    run: object
+
+
+def _normalize(text):
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
 @dataclass(frozen=True)
@@ -33,6 +55,7 @@ class Messages:
     brain_down: str = "I cannot reach the assistant right now."
     stt_failed: str = "I could not process the audio. Please try again."
     see_screen: str = "The rest is on the screen."
+    nothing_to_repeat: str = "There is nothing to repeat yet."
 
 
 PT_BR = Messages(
@@ -42,6 +65,7 @@ PT_BR = Messages(
     brain_down="Estou sem conexão com o assistente agora.",
     stt_failed="Não consegui processar o áudio. Tente de novo.",
     see_screen="O resto está na tela.",
+    nothing_to_repeat="Ainda não tem nada para repetir.",
 )
 
 
@@ -93,12 +117,19 @@ def for_voice(text, see_screen, limit=VOICE_LIMIT):
 
 class Gateway:
     def __init__(self, stt, tts, brain, authenticate, tracer, queue=None, queue_folder=None,
-                 teach_prefixes=TEACH_PREFIXES, messages=Messages(), voice_limit=VOICE_LIMIT):
+                 teach_prefixes=TEACH_PREFIXES, messages=Messages(), voice_limit=VOICE_LIMIT,
+                 commands=()):
         self.stt, self.tts, self.brain = stt, tts, brain
         self.authenticate, self.tracer = authenticate, tracer
         self.queue = queue or JsonlReviewQueue(queue_folder or ".")
         self.teach_prefixes = tuple(teach_prefixes)
         self.messages, self.voice_limit = messages, voice_limit
+        self._last = {}  # person -> last text shown (memory only, never written down)
+        self._commands = [Command("repeat", REPEAT_PHRASES, self._repeat)] + list(commands)
+        self._phrases = {_normalize(ph): c for c in self._commands for ph in c.phrases}
+
+    def _repeat(self, person):
+        return self._last.get(person) or self.messages.nothing_to_repeat
 
     def _say(self, text, ok, trace, spoken=None):
         spoken = spoken if spoken is not None else text
@@ -137,6 +168,19 @@ class Gateway:
                 trace.finish("partial", "no text")
                 return self._say(m.not_understood, False, trace)
 
+            command = self._phrases.get(_normalize(question))
+            if command:
+                trace.decision("Spoken command: " + command.name, "command_skips_brain")
+                try:
+                    text = for_wrist(command.run(person))
+                except Exception as exc:
+                    trace.error(exc)
+                    trace.finish("failure", "command failed")
+                    return self._say(m.brain_down, False, trace)
+                if command.name != "repeat":
+                    self._last[person] = text
+                return self._say(text, True, trace, for_voice(text, m.see_screen, self.voice_limit))
+
             if question.lower().startswith(self.teach_prefixes):
                 self.queue.add("teaching", person, trace.id, question)
                 trace.decision("Speech treated as teaching", "teaching_goes_to_review")
@@ -156,6 +200,7 @@ class Gateway:
                 trace.decision("Answer without sources: question queued for review",
                                "no_source_becomes_pending")
             screen = for_wrist(answer.text)
+            self._last[person] = screen
             spoken = for_voice(screen, m.see_screen, self.voice_limit)
             if spoken != screen:
                 trace.decision("Spoken answer shortened", "voice_speaks_first_sentences")
