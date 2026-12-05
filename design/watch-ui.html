@@ -71,6 +71,9 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6
       <div class="row" role="group" aria-label="Simular um aviso do monitoramento">
         <button data-n="0">Aviso: info</button><button data-n="1">Aviso: atenção</button><button data-n="2">Aviso: crítico</button>
       </div>
+      <div class="row" role="group" aria-label="Telas de sistema">
+        <button data-s="boot">Iniciando</button><button data-s="connect">Conectando</button><button data-s="offline">Sem conexão</button><button data-s="charge">Carregando</button><button data-s="lowbat">Bateria baixa</button>
+      </div>
       <div class="row" role="group" aria-label="Simular uma atualização">
         <button id="upd">Simular atualização (release nova)</button>
       </div>
@@ -184,6 +187,8 @@ let S = "clock", S0 = 0, level = 0, hasNotice = null;
 const CALM_TO_CLOCK = 25, CLOCK_TO_SLEEP = 60, DOUBLE_MS = 300, HOLD_MS = 650;
 let lastAct = performance.now() / 1000, ph = 0, spd = .3;
 const isActive = s => s === "listen" || s === "think" || s === "speak" || s === "show" || s === "update";
+/* Telas de sistema: iniciando, conectando, sem conexão, carregando, bateria baixa */
+const isStat = s => s === "boot" || s === "connect" || s === "offline" || s === "charge" || s === "lowbat";
 /* Atualização: oferta → toque → download → reinício → relógio já na versão nova */
 let upd = { phase: "offer", ver: "1.3.0", notes: "Novo visual do Invi", p: 0, t0: 0 }, fwVer = "1.2.0";
 let cur = QA[0], speakDur = 5, token = 0, touchResolve = null, demoOn = false;
@@ -192,8 +197,8 @@ let netA = .1, netAct = 0, hudAct = 0, coreE = 0;
 const shellE = new Float32Array(4);
 let pulses = [], words = [], tickAcc = 0, wordIdx = 0, lastWordAt = -1, focus = 0;
 const mic = { on:false, level:0, analyser:null, buf:null, stream:null };
-const fwMap = { update:"Idle → Updating", clock:"Idle", calm:"Idle (tela Invi)", sleep:"Idle (tela apagada)", listen:"Recording", think:"Waiting", speak:"Waiting (AUDIO_REPLY chegando)", show:"Showing" };
-const uiMap = { update:"Atualização", clock:"Relógio", calm:"Invi (calmo)", sleep:"Repouso (tela apagada)", listen:"Ouvindo", think:"Pensando", speak:"Falando", show:"Resposta na tela" };
+const fwMap = { boot:"(iniciando)", connect:"(conectando: HELLO)", offline:"(sem socket)", charge:"Idle (carregando)", lowbat:"Idle (bateria baixa)", update:"Idle → Updating", clock:"Idle", calm:"Idle (tela Invi)", sleep:"Idle (tela apagada)", listen:"Recording", think:"Waiting", speak:"Waiting (AUDIO_REPLY chegando)", show:"Showing" };
+const uiMap = { boot:"Iniciando", connect:"Conectando", offline:"Sem conexão", charge:"Carregando a bateria", lowbat:"Bateria baixa", update:"Atualização", clock:"Relógio", calm:"Invi (calmo)", sleep:"Repouso (tela apagada)", listen:"Ouvindo", think:"Pensando", speak:"Falando", show:"Resposta na tela" };
 const el = id => document.getElementById(id);
 const logLines = [];
 function ev(msg) {
@@ -289,6 +294,8 @@ let tapTimer = null, holdTimer = null, held = false;
 function clearTaps() { clearTimeout(tapTimer); tapTimer = null; }
 function single(x, y) {
   lastAct = performance.now() / 1000;
+  if (S === "offline") { setState("connect"); ev("toque → tenta conectar agora"); return; }
+  if (isStat(S)) { setState("clock"); ev("toque → relógio"); return; }
   if (S === "sleep") { setState("clock"); ev("toque → relógio"); }
   else if (S === "clock") ev("toque simples · já é o relógio");
   else if (S === "calm") { demoOn = false; syncButtons(); ev("toque"); conversation(QA[Math.floor(Math.random() * QA.length)]); }
@@ -366,7 +373,9 @@ function rot(M, x, y, z) { RX = M[0] * x + M[1] * y + M[2] * z; RY = M[3] * x + 
 let last = performance.now() / 1000;
 function frame() {
   const now = performance.now() / 1000, dt = Math.min(.05, now - last); last = now; const t = now;
-  const el_s = t - S0, active = S !== "clock" && S !== "sleep", calm = S === "calm" || S === "update";
+  const el_s = t - S0, active = S !== "clock" && S !== "sleep" && !isStat(S), calm = S === "calm" || S === "update";
+  if (S === "boot" && el_s > 3.4) { setState("connect"); ev("→ HELLO device + versão"); }
+  else if (S === "connect" && el_s > 3) { setState("clock"); ev("← conectado · pronto"); }
   if (S === "update" && upd.phase === "offer" && t - upd.t0 > 30) { setState("clock"); ev("oferta ignorada · nada instalado"); }
   if (S === "update" && upd.phase === "reboot") { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); requestAnimationFrame(frame); return; }
   /* tempos sem ação: Invi → relógio → tela apagada */
@@ -497,7 +506,7 @@ function frame() {
   }
 
   drawHud(t, now);
-  if (S === "clock") drawClock(); else if (S === "update") drawUpdate(t); else drawActive(el_s, t);
+  if (S === "clock") drawClock(); else if (isStat(S)) drawStatus(t, el_s); else if (S === "update") drawUpdate(t); else drawActive(el_s, t);
   drawNotice(t);
   requestAnimationFrame(frame);
 }
@@ -513,7 +522,7 @@ function drawHud(t, now) {
       ctx.beginPath(); ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
     }
   }
-  const frac = S === "clock" || S === "calm" ? sec / 60 : clamp(level, .02, 1) * .92, w = lerp(1.6, 3, hudAct);
+  const frac = S === "clock" || S === "calm" ? sec / 60 : S === "boot" ? clamp((now - S0) / 3.4, 0, 1) : S === "connect" ? (now * .45) % 1 : S === "charge" ? Math.min(1, statBatt(now) / 100) : S === "lowbat" ? .08 : S === "offline" ? 0 : clamp(level, .02, 1) * .92, w = lerp(1.6, 3, hudAct);
   ctx.strokeStyle = rgba(col, lerp(.55, .95, hudAct)); ctx.lineWidth = w; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = lerp(6, 10, hudAct);
   ctx.beginPath(); ctx.arc(0, 0, R - 4, a0, a0 + frac * Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0;
   const ha = a0 + frac * Math.PI * 2;
@@ -541,6 +550,40 @@ function drawClock() {
   const pulse = .55 + .45 * Math.sin(performance.now() / 700);
   ctx.fillStyle = rgba(G, pulse); ctx.beginPath(); ctx.arc(CX, CY + 98, 3, 0, 6.3); ctx.fill();
   ctx.fillStyle = rgba(col, .45); ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px"; ctx.fillText(batt + "%", CX, H - 38); ctx.letterSpacing = "0px";
+}
+const statBatt = n => S === "charge" ? Math.min(100, 73 + ((n - S0) * 2.2)) : 8;
+function drawStatus(t, el) {
+  const sh = ctx.createRadialGradient(CX, CY, 10, CX, CY, 240); sh.addColorStop(0, "rgba(0,0,0,.95)"); sh.addColorStop(1, "rgba(0,0,0,.9)");
+  ctx.fillStyle = sh; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  const glow = (c, a, b = 14) => { ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = b; ctx.fillStyle = rgba(c, a); };
+  const small = (txt, y, a = .6) => { ctx.shadowBlur = 0; ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px"; ctx.fillStyle = rgba(col, a); ctx.fillText(txt, CX, y); ctx.letterSpacing = "0px"; };
+  if (S === "boot") {
+    const a = clamp(el / .9, 0, 1);
+    glow(col, a, 20); ctx.font = `500 34px ${MONO}`; ctx.letterSpacing = "12px"; ctx.fillText("INVI", CX + 6, CY + 6); ctx.letterSpacing = "0px"; ctx.shadowBlur = 0;
+    small("iniciando" + ".".repeat(1 + Math.floor(t * 3) % 3), CY + 46, .55 * a);
+    small("v" + fwVer, H - 40, .35 * a);
+  } else if (S === "connect") {
+    ctx.lineCap = "round"; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = 8;
+    for (let k = 0; k < 3; k++) { const r = 22 + k * 15, a0 = t * (1.6 - k * .4) * (k % 2 ? -1 : 1) + k; ctx.strokeStyle = rgba(col, .9 - k * .22); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(CX, CY - 14, r, a0, a0 + 1.9 - k * .3); ctx.stroke(); }
+    ctx.shadowBlur = 0; glow(col, .95, 10); ctx.font = `500 14px ${MONO}`; ctx.letterSpacing = "5px"; ctx.fillText("CONECTANDO", CX + 2, CY + 62); ctx.letterSpacing = "0px"; ctx.shadowBlur = 0;
+    small("hotspot do iPhone → gateway", CY + 86);
+  } else if (S === "offline") {
+    const flick = .55 + .25 * Math.sin(t * 2);
+    ctx.lineCap = "round"; ctx.lineWidth = 3; ctx.shadowColor = rgba(col, .8); ctx.shadowBlur = 8; ctx.strokeStyle = rgba(col, flick);
+    ctx.beginPath(); ctx.arc(CX, CY - 14, 40, .6, 5.7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(CX - 18, CY + 4); ctx.lineTo(CX + 18, CY - 32); ctx.stroke(); ctx.shadowBlur = 0;
+    glow(col, .95, 10); ctx.font = `500 14px ${MONO}`; ctx.letterSpacing = "5px"; ctx.fillText("SEM CONEXÃO", CX + 2, CY + 62); ctx.letterSpacing = "0px"; ctx.shadowBlur = 0;
+    small("tentando de novo em " + (8 - Math.floor(el) % 8) + " s", CY + 86); small("toque para tentar agora", CY + 106, .4);
+  } else {
+    const low = S === "lowbat", b = Math.round(statBatt(t)), R = 74;
+    ctx.lineCap = "round"; ctx.lineWidth = 6; ctx.strokeStyle = "rgba(57,255,140,.14)"; ctx.beginPath(); ctx.arc(CX, CY - 8, R, 0, 6.3); ctx.stroke();
+    ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = low ? 6 + 6 * Math.sin(t * 5) : 12; ctx.strokeStyle = rgba(col, low ? .6 + .35 * Math.sin(t * 5) : 1);
+    ctx.beginPath(); ctx.arc(CX, CY - 8, R, -Math.PI / 2, -Math.PI / 2 + b / 100 * 6.2832); ctx.stroke(); ctx.shadowBlur = 0;
+    glow(col, 1, 14); ctx.font = `200 54px ${MONO}`; ctx.fillText(b + "%", CX, CY + 8); ctx.shadowBlur = 0;
+    if (low) { small("> BATERIA BAIXA", CY + 118, .9); small("$ conecte o carregador", CY + 140); small("# o Invi volta a ouvir com 15%", CY + 160, .4); }
+    else { const pulse = .5 + .5 * Math.sin(t * 2.2); small("CARREGANDO", CY + 118, .5 + .4 * pulse); small("cheio em ~" + Math.max(1, Math.round((100 - b) * 1.2)) + " min", CY + 140, .45); }
+  }
 }
 /* atualização: mesmo idioma do aviso, texto de terminal verde sobre o núcleo apagado */
 function drawUpdate(t) {
