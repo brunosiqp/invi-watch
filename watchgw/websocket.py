@@ -58,13 +58,14 @@ def build_frame(opcode, payload=b"", mask=None):
 
 
 async def handshake(reader, writer, path=PATH):
-    """Answer the HTTP upgrade. Returns True when the connection is now a WebSocket."""
+    """Answer the HTTP upgrade. Returns the request headers (lowercase names) when the connection is
+    now a WebSocket, or None when it was refused or answered as plain HTTP."""
     try:
         raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HANDSHAKE_TIMEOUT)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
-        return False
+        return None
     if len(raw) > MAX_HEADER:
-        return False
+        return None
     lines = raw.decode("latin-1").split("\r\n")
     try:
         method, target, _ = lines[0].split(" ", 2)
@@ -86,7 +87,7 @@ async def handshake(reader, writer, path=PATH):
     writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                   f"Sec-WebSocket-Accept: {accept_key(headers['sec-websocket-key'])}\r\n\r\n").encode())
     await writer.drain()
-    return True
+    return headers
 
 
 async def _reply(writer, status, text, extra=None):
@@ -100,7 +101,19 @@ async def _reply(writer, status, text, extra=None):
         await writer.drain()
     except ConnectionError:
         pass
-    return False
+    return None
+
+
+def client_address(headers, writer, trust_proxy_header=True):
+    """The caller's address. Behind cloudflared the socket peer is the proxy on loopback, so the real
+    one is in CF-Connecting-IP; that header is believed ONLY when the peer is loopback, so nobody
+    on the network can claim to be someone else."""
+    peer = (writer.get_extra_info("peername") or ("?",))[0]
+    if trust_proxy_header and peer in ("127.0.0.1", "::1"):
+        real = (headers.get("cf-connecting-ip") or "").strip()
+        if real and len(real) <= 45:
+            return real
+    return peer
 
 
 class _ClientReader:
@@ -152,14 +165,15 @@ class _ClientWriter:
         self._w.close()
 
 
-async def client_connect(host, port, path=PATH, ssl_context=None, server_hostname=None):
+async def client_connect(host, port, path=PATH, ssl_context=None, server_hostname=None, headers=None):
     """Open a WebSocket to the gateway. Returns (reader, writer) shaped like StreamReader/Writer, so the
     simulated watch uses them exactly like a TCP connection."""
     reader, writer = await asyncio.open_connection(
         host, port, ssl=ssl_context, server_hostname=(server_hostname or host) if ssl_context else None)
     key = base64.b64encode(os.urandom(16)).decode()
     writer.write((f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                  + "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items()) + "\r\n").encode())
     await writer.drain()
     head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
     if " 101 " not in head.split("\r\n")[0] or accept_key(key).lower() not in head.lower():
@@ -239,8 +253,8 @@ class WsReader:
 class WsWriter:
     """Looks like an asyncio StreamWriter: each write() becomes one binary message."""
 
-    def __init__(self, writer, ping_every=PING_EVERY):
-        self._w = writer
+    def __init__(self, writer, ping_every=PING_EVERY, address=None):
+        self._w, self._address = writer, address
         self._ping = asyncio.get_running_loop().create_task(self._keepalive(ping_every)) if ping_every else None
 
     def write(self, data):
@@ -248,6 +262,11 @@ class WsWriter:
 
     async def drain(self):
         await self._w.drain()
+
+    def get_extra_info(self, name, default=None):
+        if name == "peername" and self._address:
+            return (self._address, 0)
+        return self._w.get_extra_info(name, default)
 
     def close(self):
         if self._ping:

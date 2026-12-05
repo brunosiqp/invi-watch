@@ -9,6 +9,7 @@ import asyncio
 import logging
 
 from watchgw import websocket
+from watchgw.throttle import FailureThrottle
 from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, notice,
                               parse_feedback, parse_hello_full, parse_update_result, update_offer)
 
@@ -22,8 +23,9 @@ REPLY_CHUNK = 8192              # bytes of PCM per AUDIO_REPLY frame (256 ms)
 class WatchServer:
     def __init__(self, gateway, authenticate, hello_timeout=HELLO_TIMEOUT,
                  idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE, notifier=None,
-                 updates=None, on_update=None):
+                 updates=None, on_update=None, throttle=None):
         self.notifier, self.updates, self.on_update = notifier, updates, on_update
+        self.throttle = throttle if throttle is not None else FailureThrottle()
         self.gateway, self.authenticate = gateway, authenticate
         self.hello_timeout, self.idle_timeout = hello_timeout, idle_timeout
         self.max_utterance = max_utterance
@@ -39,10 +41,13 @@ class WatchServer:
         """The same protocol over WebSocket (docs/CLOUDFLARE.md). Plain ws://: TLS is the proxy's job,
         so keep it on loopback and let cloudflared (or another proxy) publish it as wss://."""
         async def on_connect(reader, writer):
-            if not await websocket.handshake(reader, writer, path):
+            headers = await websocket.handshake(reader, writer, path)
+            if headers is None:
                 writer.close()
                 return
-            await self._connection(websocket.WsReader(reader, writer), websocket.WsWriter(writer))
+            address = websocket.client_address(headers, writer)
+            await self._connection(websocket.WsReader(reader, writer),
+                                   websocket.WsWriter(writer, address=address))
         server = await asyncio.start_server(on_connect, host, port)
         self._servers.append(server)
         return server.sockets[0].getsockname()[1]
@@ -85,15 +90,25 @@ class WatchServer:
         buffer, credential, device, audio = b"", None, "watch", bytearray()
         pump = wake = person = None
         wlock = asyncio.Lock()
+        source = (writer.get_extra_info("peername") or ("?",))[0]
+        signed_in = False
         try:
+            if self.throttle.blocked(source):
+                log.warning("refused %s: locked out after repeated failures", source)
+                await self._reject(reader, writer, b"too many attempts, try again later")
+                return
             frame, buffer = await self._read_frame(reader, buffer, self.hello_timeout)
             if frame.type != FrameType.HELLO:
                 raise ProtocolError("HELLO expected first")
             device, credential, version = parse_hello_full(frame)
             person = self.authenticate(credential)
             if not person:
+                if self.throttle.failed(source):
+                    log.warning("locking out %s after repeated sign-in failures", source)
                 await self._reject(reader, writer, b"access denied")
                 return
+            signed_in = True
+            self.throttle.ok(source)
             if self.notifier:
                 loop, wake = asyncio.get_running_loop(), asyncio.Event()
                 waker = lambda: loop.call_soon_threadsafe(wake.set)  # noqa: E731
@@ -126,8 +141,11 @@ class WatchServer:
                 else:
                     raise ProtocolError(f"unexpected frame {frame.type.name}")
         except (ConnectionResetError, asyncio.IncompleteReadError, asyncio.TimeoutError):
-            pass
+            if not signed_in:   # connected and never signed in: counts like a failed attempt
+                self.throttle.failed(source)
         except ProtocolError as exc:
+            if not signed_in:
+                self.throttle.failed(source)
             log.warning("protocol error from %s: %s", device, exc)
             try:
                 await self._reject(reader, writer, str(exc).encode())

@@ -47,9 +47,15 @@ subdomínio (`relogio.suaempresa.com.br`) resolve.
 
 - A Cloudflare **vê o áudio e o texto** em claro (ela termina o TLS). Se isso não for aceitável
   para algum conteúdo, a saída é VPN (`docs/IPHONE.md`). Decida com a governança de IA.
+- **Limite de tentativas** (`watchgw/throttle.py`, ligado por padrão): 5 falhas de login em 60 s e
+  aquele endereço fica bloqueado por 5 min, mesmo com o token certo. Conta token errado, conexão
+  que nunca manda `HELLO` e lixo no lugar do `HELLO`. Atrás da Cloudflare o endereço real vem do
+  cabeçalho `CF-Connecting-IP`, **só aceito quando a conexão vem do próprio computador** (o
+  `cloudflared`); ninguém na rede consegue se passar por outro endereço. O registro fica em memória:
+  reiniciar o gateway zera. Limite: duas pessoas atrás do mesmo IP (mesma rede 4G compartilhada)
+  dividem a contagem.
 - Como o endereço é público, **proteja o token** e considere o **Cloudflare Access com service
-  token** à frente do `/watch` e limite de requisições. Hoje o gateway **não limita tentativas de
-  token**: acrescentar isso antes de expor de verdade.
+  token** à frente do `/watch` e as regras de limite de requisições da própria Cloudflare.
 - `/health` responde `ok` sem autenticação e não expõe mais nada.
 - Mantenha `--ws-host 127.0.0.1`: aberto na rede, o WebSocket passaria sem TLS.
 
