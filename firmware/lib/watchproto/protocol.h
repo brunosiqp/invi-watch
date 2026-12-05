@@ -68,7 +68,7 @@ class Parser {
         hdr_[have_++] = data[consumed++];
         if (have_ == HEADER_SIZE) {
           type_ = hdr_[0];
-          if (type_ < HELLO || type_ > ERROR) return Error;
+          if (type_ < HELLO || type_ > NOTICE) return Error;
           size_ = ((uint32_t)hdr_[1] << 24) | ((uint32_t)hdr_[2] << 16) |
                   ((uint32_t)hdr_[3] << 8) | hdr_[4];
           if (size_ > cap_) return Error;  // bigger than we can hold
