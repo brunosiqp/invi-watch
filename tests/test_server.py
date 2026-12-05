@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from watchgw.auth import TokenAuth, hash_token
 from watchgw.client import AccessDenied, SimulatedWatch
 from watchgw.gateway import BrainReply, Gateway
+from watchgw.notices import CRITICAL, Notifier, WARNING
 from watchgw.review import JsonlReviewQueue
 from watchgw.server import WatchServer
 from watchgw.trace import JsonlTracer
@@ -42,10 +43,40 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(answer.text.startswith("echo: what time"))
         self.assertTrue(answer.audio)
         await watch.thumbs(False, answer.run_id)
-        second = await watch.ask(b"again")  # same connection, second utterance
-        self.assertEqual(second.text, "echo: again")
+        second = await watch.ask(b"another one")  # same connection, second utterance
+        self.assertEqual(second.text, "echo: another one")
         await watch.close()
         self.assertEqual([i["kind"] for i in self.queue.pending()], ["thumbs_down"])
+
+    async def test_notice_reaches_connected_watch_and_backlog_reaches_late_one(self):
+        notifier = Notifier()
+        notifier.publish("person-1", "queued while offline", WARNING)
+        port = await self.serve(notifier=notifier)
+        watch = SimulatedWatch("127.0.0.1", port, "w1", self.token)
+        await watch.connect()
+        self.assertEqual(await watch.next_notice(), (WARNING, "queued while offline"))
+        notifier.publish("person-1", "disk full", CRITICAL)  # from another thread in real use
+        self.assertEqual(await watch.next_notice(), (CRITICAL, "disk full"))
+        notifier.publish("someone-else", "not for you")
+        answer = await watch.ask(b"hello")  # conversation still works, notices never break it
+        self.assertEqual(answer.text, "echo: hello")
+        self.assertEqual(watch.notices, [])
+        await watch.close()
+
+    async def test_notice_during_a_reply_never_interleaves(self):
+        notifier = Notifier()
+        port = await self.serve(notifier=notifier)
+        watch = SimulatedWatch("127.0.0.1", port, "w1", self.token)
+        await watch.connect()
+        for i in range(5):
+            notifier.publish("person-1", f"n{i}")
+        answer = await watch.ask(b"hello")
+        self.assertEqual(answer.text, "echo: hello")
+        got = [t for _, t in watch.notices]
+        while len(got) < 5:
+            got.append((await watch.next_notice())[1])
+        self.assertEqual(got, [f"n{i}" for i in range(5)])
+        await watch.close()
 
     async def test_bad_token_is_denied_before_any_audio(self):
         port = await self.serve()

@@ -22,6 +22,9 @@ class WatchIo : public watch::Io {
   void playPcm(const uint8_t*, size_t) override {
     // TODO: write to the speaker (I2S), queue chunks so playback does not stutter
   }
+  void showNotice(uint8_t, const char*, size_t) override {
+    // TODO: draw the alert (red for 2, amber for 1) and vibrate for severity 1 and 2
+  }
   uint32_t nowMs() override { return millis(); }
 };
 

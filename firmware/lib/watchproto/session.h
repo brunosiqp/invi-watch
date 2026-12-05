@@ -15,6 +15,9 @@ struct Io {
   virtual size_t readMic(uint8_t* pcm, size_t maxBytes) = 0;     // PCM s16le 16 kHz mono; 0 = none yet
   virtual void showText(const char* text, size_t len) = 0;       // not NUL terminated
   virtual void playPcm(const uint8_t* pcm, size_t len) = 0;      // answer audio chunk
+  // Unprompted alert from the gateway. severity: 0 info, 1 warning, 2 critical. Show it (and
+  // vibrate for 1 and 2) without disturbing a conversation in progress; text is not NUL terminated.
+  virtual void showNotice(uint8_t severity, const char* text, size_t len) = 0;
   virtual uint32_t nowMs() = 0;
 };
 
@@ -114,6 +117,10 @@ class Session {
         started_ = io_.nowMs();
         break;
       }
+      case NOTICE:  // valid in any state; never changes the conversation state
+        if (parser_.size() >= 2 && parser_.payload()[0] <= 2)
+          io_.showNotice(parser_.payload()[0], (const char*)parser_.payload() + 1, parser_.size() - 1);
+        break;
       case ERROR:
         io_.showText((const char*)parser_.payload(), parser_.size());
         state_ = State::Showing;

@@ -23,6 +23,7 @@ class FrameType(IntEnum):
     AUDIO_REPLY = 6  # gateway -> watch: PCM s16le chunk of the spoken answer
     DONE = 7         # gateway -> watch: reply finished; payload = run id (utf-8)
     ERROR = 8        # gateway -> watch: utf-8 message
+    NOTICE = 9       # gateway -> watch, unprompted: 1 byte severity (0 info, 1 warning, 2 critical) + utf-8 text
 
 
 class ProtocolError(ValueError):
@@ -78,3 +79,13 @@ def parse_feedback(frame):
     if len(frame.payload) < 2:
         raise ProtocolError("malformed FEEDBACK")
     return frame.payload[0] == 1, frame.payload[1:].decode()
+
+
+def notice(severity, text):
+    return Frame(FrameType.NOTICE, bytes([severity]) + text.encode())
+
+
+def parse_notice(frame):
+    if len(frame.payload) < 2 or frame.payload[0] > 2:
+        raise ProtocolError("malformed NOTICE")
+    return frame.payload[0], frame.payload[1:].decode()

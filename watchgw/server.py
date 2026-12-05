@@ -8,8 +8,8 @@ served one at a time across all connections.
 import asyncio
 import logging
 
-from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, parse_feedback,
-                              parse_hello)
+from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, notice,
+                              parse_feedback, parse_hello)
 
 log = logging.getLogger("watchgw")
 HELLO_TIMEOUT = 5.0
@@ -20,7 +20,8 @@ REPLY_CHUNK = 8192              # bytes of PCM per AUDIO_REPLY frame (256 ms)
 
 class WatchServer:
     def __init__(self, gateway, authenticate, hello_timeout=HELLO_TIMEOUT,
-                 idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE):
+                 idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE, notifier=None):
+        self.notifier = notifier
         self.gateway, self.authenticate = gateway, authenticate
         self.hello_timeout, self.idle_timeout = hello_timeout, idle_timeout
         self.max_utterance = max_utterance
@@ -50,16 +51,38 @@ class WatchServer:
         writer.write(encode(frame))
         await writer.drain()
 
+    async def _push_notices(self, person, writer, wlock, wake):
+        """Deliver notices as they arrive, between (never inside) the frames of a reply."""
+        while True:
+            await wake.wait()
+            wake.clear()
+            while (item := self.notifier.take(person)) is not None:
+                try:
+                    async with wlock:
+                        await self._send(writer, notice(item[0], item[1]))
+                except ConnectionError:
+                    self.notifier.put_back(person, item)
+                    return
+
     async def _connection(self, reader, writer):
         buffer, credential, device, audio = b"", None, "watch", bytearray()
+        pump = wake = person = None
+        wlock = asyncio.Lock()
         try:
             frame, buffer = await self._read_frame(reader, buffer, self.hello_timeout)
             if frame.type != FrameType.HELLO:
                 raise ProtocolError("HELLO expected first")
             device, credential = parse_hello(frame)
-            if not self.authenticate(credential):
+            person = self.authenticate(credential)
+            if not person:
                 await self._reject(reader, writer, b"access denied")
                 return
+            if self.notifier:
+                loop, wake = asyncio.get_running_loop(), asyncio.Event()
+                waker = lambda: loop.call_soon_threadsafe(wake.set)  # noqa: E731
+                self.notifier.subscribe(person, waker)
+                pump = asyncio.create_task(self._push_notices(person, writer, wlock, wake))
+                wake.set()  # backlog from while the watch was offline
             while True:
                 frame, buffer = await self._read_frame(reader, buffer, self.idle_timeout)
                 if frame.type == FrameType.AUDIO:
@@ -68,7 +91,7 @@ class WatchServer:
                         raise ProtocolError("utterance too long")
                 elif frame.type == FrameType.AUDIO_END:
                     pcm, audio = bytes(audio), bytearray()
-                    await self._answer(writer, credential, pcm, device)
+                    await self._answer(writer, credential, pcm, device, wlock)
                 elif frame.type == FrameType.FEEDBACK:
                     positive, run_id = parse_feedback(frame)
                     self.gateway.thumbs(credential, run_id, positive)
@@ -83,6 +106,9 @@ class WatchServer:
             except ConnectionError:
                 pass
         finally:
+            if pump:
+                pump.cancel()
+                self.notifier.unsubscribe(person, waker)
             writer.close()
 
     async def _reject(self, reader, writer, message):
@@ -99,16 +125,18 @@ class WatchServer:
         while await reader.read(65536):
             pass
 
-    async def _answer(self, writer, credential, pcm, device):
+    async def _answer(self, writer, credential, pcm, device, wlock):
         loop = asyncio.get_running_loop()
         try:
             async with self._engine_lock:
                 reply = await loop.run_in_executor(None, self.gateway.handle, credential, pcm, device)
         except Exception:
             log.exception("gateway failed on an utterance from %s", device)
-            await self._send(writer, Frame(FrameType.ERROR, b"internal error"))
+            async with wlock:
+                await self._send(writer, Frame(FrameType.ERROR, b"internal error"))
             return
-        await self._send(writer, Frame(FrameType.TEXT, reply.text.encode()))
-        for i in range(0, len(reply.audio), REPLY_CHUNK):
-            await self._send(writer, Frame(FrameType.AUDIO_REPLY, reply.audio[i:i + REPLY_CHUNK]))
-        await self._send(writer, Frame(FrameType.DONE, (reply.run_id or "").encode()))
+        async with wlock:  # a notice never lands in the middle of a reply
+            await self._send(writer, Frame(FrameType.TEXT, reply.text.encode()))
+            for i in range(0, len(reply.audio), REPLY_CHUNK):
+                await self._send(writer, Frame(FrameType.AUDIO_REPLY, reply.audio[i:i + REPLY_CHUNK]))
+            await self._send(writer, Frame(FrameType.DONE, (reply.run_id or "").encode()))

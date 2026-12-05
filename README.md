@@ -34,7 +34,7 @@ Watch (ESP32-S3)            Gateway (your PC / server)               Your "brain
   questions go to a review queue. Nothing becomes knowledge on its own.
 - **Privacy by default.** Traces hold sizes, decisions and metrics, never what was said.
 
-Docs: [architecture](docs/ARCHITECTURE.md), [wire protocol](docs/PROTOCOL.md) and the
+Docs: [install](docs/INSTALL.md), [architecture](docs/ARCHITECTURE.md), [wire protocol](docs/PROTOCOL.md), the [screen design](design/watch-ui.html) and the
 [first day with the watch](docs/BRING-UP.md).
 
 ## Try it (no hardware)

@@ -19,3 +19,6 @@ vozes/
 *.key
 certs/
 *.pem
+
+# Watch settings with secrets
+firmware/include/config.h

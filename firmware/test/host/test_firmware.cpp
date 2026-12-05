@@ -21,8 +21,10 @@ struct FakeIo : Io {
   std::vector<std::vector<uint8_t>> sent;
   std::vector<std::string> texts;
   size_t played = 0;
+  std::vector<std::pair<int, std::string>> notices;
   size_t micBytes = 0;
   bool sendOk = true;
+  void showNotice(uint8_t sev, const char* t, size_t n) override { notices.emplace_back(sev, std::string(t, n)); }
   bool send(const uint8_t* d, size_t n) override {
     if (!sendOk) return false;
     sent.emplace_back(d, d + n);
@@ -151,12 +153,28 @@ static void testLimitsAndFailures() {
   CHECK(u.state() == State::Showing && io2.texts.back() == "protocol error");
 }
 
+static void testNotices() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  s.trigger();                            // recording...
+  std::vector<uint8_t> n(GOLDEN_NOTICE, GOLDEN_NOTICE + sizeof GOLDEN_NOTICE);
+  for (size_t i = 0; i < n.size(); i += 3) s.onBytes(&n[i], std::min((size_t)3, n.size() - i));
+  CHECK(io.notices.size() == 1);
+  CHECK(io.notices[0].first == 2 && io.notices[0].second == "Disco cheio");
+  CHECK(s.state() == State::Recording);   // an alert never ends or changes the conversation
+  const uint8_t bad[] = {NOTICE, 0, 0, 0, 2, 9, 'x'};  // severity 9 is invalid: ignored
+  s.onBytes(bad, sizeof bad);
+  CHECK(io.notices.size() == 1);
+}
+
 int main() {
   testGoldenEncoding();
   testParserHandlesAnySplit();
   testParserRejectsBadStreams();
   testConversation();
   testLimitsAndFailures();
+  testNotices();
   if (failures) { printf("%d check(s) FAILED\n", failures); return 1; }
   printf("all firmware host tests passed\n");
   return 0;

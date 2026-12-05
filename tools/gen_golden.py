@@ -4,7 +4,7 @@ implementation must reproduce exactly. Run it after any protocol change.
 
 from pathlib import Path
 
-from watchgw.protocol import Frame, FrameType, encode, feedback, hello
+from watchgw.protocol import Frame, FrameType, encode, feedback, hello, notice
 
 OUT = Path(__file__).resolve().parent.parent / "firmware" / "test" / "host" / "golden.h"
 
@@ -15,6 +15,7 @@ CASES = {
     "GOLDEN_FEEDBACK_DOWN": feedback(False, "abc123"),
     "GOLDEN_TEXT": Frame(FrameType.TEXT, "Olá, mundo".encode()),
     "GOLDEN_DONE": Frame(FrameType.DONE, b"run42"),
+    "GOLDEN_NOTICE": notice(2, "Disco cheio"),
 }
 
 

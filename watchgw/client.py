@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from watchgw.protocol import Frame, FrameType, decode, encode, feedback, hello
+from watchgw.protocol import Frame, FrameType, decode, encode, feedback, hello, parse_notice
 
 CHUNK = 3200  # 100 ms of PCM, like the firmware will send
 
@@ -25,6 +25,7 @@ class SimulatedWatch:
         self.ssl_context = ssl_context
         self._reader = self._writer = None
         self._buffer = b""
+        self.notices = []  # (severity, text) that arrived while we waited for something else
 
     async def connect(self):
         self._reader, self._writer = await asyncio.open_connection(
@@ -66,9 +67,20 @@ class SimulatedWatch:
                 audio += frame.payload
             elif frame.type == FrameType.DONE:
                 return Answer(text, bytes(audio), frame.payload.decode())
+            elif frame.type == FrameType.NOTICE:
+                self.notices.append(parse_notice(frame))
             elif frame.type == FrameType.ERROR:
                 message = frame.payload.decode()
                 raise AccessDenied(message) if "denied" in message else RuntimeError(message)
 
     async def thumbs(self, positive, run_id):
         await self._send(feedback(positive, run_id))
+
+    async def next_notice(self, timeout=10):
+        """Wait for the next unprompted notice (returns (severity, text))."""
+        if self.notices:
+            return self.notices.pop(0)
+        while True:
+            frame = await self._next(timeout)
+            if frame.type == FrameType.NOTICE:
+                return parse_notice(frame)

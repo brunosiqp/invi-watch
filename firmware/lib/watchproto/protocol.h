@@ -9,7 +9,7 @@ namespace watch {
 
 enum FrameType : uint8_t {
   HELLO = 1, AUDIO = 2, AUDIO_END = 3, FEEDBACK = 4,
-  TEXT = 5, AUDIO_REPLY = 6, DONE = 7, ERROR = 8
+  TEXT = 5, AUDIO_REPLY = 6, DONE = 7, ERROR = 8, NOTICE = 9
 };
 
 constexpr size_t HEADER_SIZE = 5;  // type (1) + payload length (4, big endian)
