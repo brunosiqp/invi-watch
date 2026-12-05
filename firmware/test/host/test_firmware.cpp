@@ -38,6 +38,32 @@ struct FakeIo : Io {
   void showText(const char* t, size_t n) override { texts.emplace_back(t, n); }
   void playPcm(const uint8_t*, size_t n) override { played += n; }
   uint32_t nowMs() override { return now; }
+
+  // update hooks
+  std::vector<std::string> offers;           // "version size notes"
+  std::vector<uint8_t> flashed;
+  std::vector<uint8_t> signedMsg, signature;
+  uint32_t progressDone = 0;
+  bool begun = false, finished = false, aborted = false, rebooted = false, confirmed = false;
+  bool signatureOk = true, writeOk = true;
+  void offerUpdate(const char* v, uint32_t size, const char* n, size_t nl) override {
+    offers.push_back(std::string(v) + " " + std::to_string(size) + " " + std::string(n, nl));
+  }
+  void updateProgress(uint32_t done, uint32_t) override { progressDone = done; }
+  bool otaBegin(uint32_t) override { begun = true; return true; }
+  bool otaWrite(const uint8_t* d, size_t n) override {
+    if (!writeOk) return false;
+    flashed.insert(flashed.end(), d, d + n);
+    return true;
+  }
+  bool verifySignature(const uint8_t* m, size_t ml, const uint8_t* s, size_t sl) override {
+    signedMsg.assign(m, m + ml); signature.assign(s, s + sl);
+    return signatureOk;
+  }
+  bool otaFinish() override { finished = true; return true; }
+  void otaAbort() override { aborted = true; }
+  void reboot() override { rebooted = true; }
+  void confirmBoot() override { confirmed = true; }
 };
 
 static void testGoldenEncoding() {
@@ -168,7 +194,134 @@ static void testNotices() {
   CHECK(io.notices.size() == 1);
 }
 
+static void feedAll(Session& s, const uint8_t* d, size_t n) {
+  for (size_t i = 0; i < n; i += 7) s.onBytes(d + i, std::min((size_t)7, n - i));  // awkward splits
+}
+
+static std::vector<uint8_t> frame(uint8_t type, const uint8_t* p, size_t n) {
+  std::vector<uint8_t> out(HEADER_SIZE + n);
+  encode(type, p, (uint32_t)n, out.data(), out.size());
+  return out;
+}
+
+static void testSha256() {
+  uint8_t d[32]; char hex[65];
+  Sha256 h; h.update((const uint8_t*)"abc", 3); h.final(d); toHex(d, 32, hex);
+  CHECK(std::string(hex) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  Sha256 e; e.final(d); toHex(d, 32, hex);   // empty input
+  CHECK(std::string(hex) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  std::vector<uint8_t> big(1000, 'a');       // crosses block boundaries, fed in odd pieces
+  Sha256 f; for (size_t i = 0; i < big.size(); i += 37) f.update(&big[i], std::min((size_t)37, big.size() - i));
+  f.final(d); toHex(d, 32, hex);
+  Sha256 g; g.update(big.data(), big.size()); uint8_t d2[32]; g.final(d2);
+  CHECK(memcmp(d, d2, 32) == 0);
+}
+
+static void testHelloWithVersion() {
+  uint8_t out[64];
+  size_t n = encodeHello("w1", "tok-123", out, sizeof out, "1.0.0");
+  CHECK(same(out, n, GOLDEN_HELLO_V));
+  n = encodeHello("w1", "tok-123", out, sizeof out);       // old callers still produce the old frame
+  CHECK(same(out, n, GOLDEN_HELLO));
+}
+
+static void testUpdateHappyPath() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  feedAll(s, GOLDEN_UPDATE_OFFER, sizeof GOLDEN_UPDATE_OFFER);
+  CHECK(s.updateOffered());
+  CHECK(io.offers.size() == 1 && io.offers[0] == "1.2.0 3 Novo visual");
+  CHECK(!io.begun);                                        // nothing happens until the person taps
+  CHECK(s.acceptUpdate());
+  CHECK(io.begun && s.state() == State::Updating);
+  CHECK(same(io.sent.back().data(), io.sent.back().size(), GOLDEN_UPDATE_ACCEPT));
+  auto c1 = frame(UPDATE_CHUNK, GOLDEN_IMAGE, 2), c2 = frame(UPDATE_CHUNK, GOLDEN_IMAGE + 2, 1);
+  feedAll(s, c1.data(), c1.size()); feedAll(s, c2.data(), c2.size());
+  CHECK(io.flashed.size() == 3 && io.progressDone == 3);
+  const uint8_t sig[] = {0x30, 0x45, 0x02};
+  auto end = frame(UPDATE_END, sig, sizeof sig);
+  feedAll(s, end.data(), end.size());
+  CHECK(io.signedMsg.size() == sizeof GOLDEN_SIGNED_MESSAGE &&
+        memcmp(io.signedMsg.data(), GOLDEN_SIGNED_MESSAGE, io.signedMsg.size()) == 0);
+  CHECK(io.signature == std::vector<uint8_t>(sig, sig + sizeof sig));
+  CHECK(io.finished && io.rebooted && !io.aborted);
+  CHECK(same(io.sent.back().data(), io.sent.back().size(), GOLDEN_UPDATE_RESULT_OK));
+  s.markHealthy();
+  CHECK(io.confirmed);
+}
+
+static void runUpdate(FakeIo& io, Session& s, const uint8_t* image, size_t n, bool withEnd = true) {
+  feedAll(s, GOLDEN_UPDATE_OFFER, sizeof GOLDEN_UPDATE_OFFER);
+  CHECK(s.acceptUpdate());
+  auto c = frame(UPDATE_CHUNK, image, n);
+  feedAll(s, c.data(), c.size());
+  if (withEnd) { const uint8_t sig[] = {1, 2}; auto e = frame(UPDATE_END, sig, sizeof sig); feedAll(s, e.data(), e.size()); }
+  (void)io;
+}
+
+static void testUpdateRefusesBadImages() {
+  uint8_t storage[8200];
+  {   // tampered bytes: same size, different hash
+    FakeIo io; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, (const uint8_t*)"abd", 3);
+    CHECK(io.aborted && !io.finished && !io.rebooted && s.state() == State::Showing);
+    CHECK(io.sent.back()[HEADER_SIZE] == 0);               // UPDATE_RESULT: failed
+  }
+  {   // right image, signature rejected
+    FakeIo io; io.signatureOk = false; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, GOLDEN_IMAGE, 3);
+    CHECK(io.aborted && !io.finished && !io.rebooted);
+  }
+  {   // more bytes than announced
+    FakeIo io; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, (const uint8_t*)"abcd", 4, false);
+    CHECK(io.aborted && !io.rebooted);
+  }
+  {   // image ends early
+    FakeIo io; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, GOLDEN_IMAGE, 2);
+    CHECK(io.aborted && !io.rebooted);
+  }
+  {   // flash write fails
+    FakeIo io; io.writeOk = false; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, GOLDEN_IMAGE, 3);
+    CHECK(io.aborted && !io.rebooted);
+  }
+  {   // gateway goes silent mid-download
+    FakeIo io; Session s(io, storage, sizeof storage);
+    runUpdate(io, s, GOLDEN_IMAGE, 2, false);
+    io.now += UPDATE_TIMEOUT_MS + 1; s.tick();
+    CHECK(io.aborted && s.state() == State::Showing);
+  }
+}
+
+static void testUpdateNeedsATapAndAnOffer() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  CHECK(!s.acceptUpdate());                                // no offer: nothing to accept
+  auto c = frame(UPDATE_CHUNK, GOLDEN_IMAGE, 3);           // unsolicited bytes are ignored
+  feedAll(s, c.data(), c.size());
+  CHECK(io.flashed.empty() && !io.begun);
+  feedAll(s, GOLDEN_UPDATE_OFFER, sizeof GOLDEN_UPDATE_OFFER);
+  s.declineUpdate();
+  CHECK(!s.updateOffered() && !s.acceptUpdate() && !io.begun);
+  s.trigger();                                             // talking: an offer must not interrupt
+  feedAll(s, GOLDEN_UPDATE_OFFER, sizeof GOLDEN_UPDATE_OFFER);
+  CHECK(!s.updateOffered());
+  const uint8_t bad[] = {UPDATE_OFFER, 0, 0, 0, 3, 'x', 0, 'y'};   // malformed: ignored
+  FakeIo io2; Session t(io2, storage, sizeof storage);
+  t.onBytes(bad, sizeof bad);
+  CHECK(!t.updateOffered());
+}
+
 int main() {
+  testSha256();
+  testHelloWithVersion();
+  testUpdateHappyPath();
+  testUpdateRefusesBadImages();
+  testUpdateNeedsATapAndAnOffer();
   testGoldenEncoding();
   testParserHandlesAnySplit();
   testParserRejectsBadStreams();

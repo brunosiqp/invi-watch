@@ -3,7 +3,8 @@
 import asyncio
 from dataclasses import dataclass
 
-from watchgw.protocol import Frame, FrameType, decode, encode, feedback, hello, parse_notice
+from watchgw.protocol import (Frame, FrameType, decode, encode, feedback, hello, parse_notice,
+                              parse_update_offer, update_result)
 
 CHUNK = 3200  # 100 ms of PCM, like the firmware will send
 
@@ -20,8 +21,9 @@ class AccessDenied(Exception):
 
 
 class SimulatedWatch:
-    def __init__(self, host, port, device, credential, ssl_context=None):
+    def __init__(self, host, port, device, credential, ssl_context=None, version=None):
         self.host, self.port, self.device, self.credential = host, port, device, credential
+        self.version = version
         self.ssl_context = ssl_context
         self._reader = self._writer = None
         self._buffer = b""
@@ -31,7 +33,7 @@ class SimulatedWatch:
         self._reader, self._writer = await asyncio.open_connection(
             self.host, self.port, ssl=self.ssl_context,
             server_hostname=self.host if self.ssl_context else None)
-        await self._send(hello(self.device, self.credential))
+        await self._send(hello(self.device, self.credential, self.version))
 
     async def close(self):
         self._writer.close()
@@ -84,3 +86,26 @@ class SimulatedWatch:
             frame = await self._next(timeout)
             if frame.type == FrameType.NOTICE:
                 return parse_notice(frame)
+
+    async def next_offer(self, timeout=10):
+        """Wait for an UPDATE_OFFER. Returns (version, size, sha256_hex, notes)."""
+        while True:
+            frame = await self._next(timeout)
+            if frame.type == FrameType.UPDATE_OFFER:
+                return parse_update_offer(frame)
+
+    async def install_update(self, version, timeout=30):
+        """The person tapped 'install': accept, then collect the image. Returns (image, signature)."""
+        await self._send(Frame(FrameType.UPDATE_ACCEPT, version.encode()))
+        image = bytearray()
+        while True:
+            frame = await self._next(timeout)
+            if frame.type == FrameType.UPDATE_CHUNK:
+                image += frame.payload
+            elif frame.type == FrameType.UPDATE_END:
+                return bytes(image), frame.payload
+            elif frame.type == FrameType.ERROR:
+                raise RuntimeError(frame.payload.decode())
+
+    async def report_update(self, ok, text):
+        await self._send(update_result(ok, text))

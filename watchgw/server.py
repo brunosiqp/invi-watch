@@ -9,7 +9,7 @@ import asyncio
 import logging
 
 from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, notice,
-                              parse_feedback, parse_hello)
+                              parse_feedback, parse_hello_full, parse_update_result, update_offer)
 
 log = logging.getLogger("watchgw")
 HELLO_TIMEOUT = 5.0
@@ -20,8 +20,9 @@ REPLY_CHUNK = 8192              # bytes of PCM per AUDIO_REPLY frame (256 ms)
 
 class WatchServer:
     def __init__(self, gateway, authenticate, hello_timeout=HELLO_TIMEOUT,
-                 idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE, notifier=None):
-        self.notifier = notifier
+                 idle_timeout=IDLE_TIMEOUT, max_utterance=MAX_UTTERANCE, notifier=None,
+                 updates=None, on_update=None):
+        self.notifier, self.updates, self.on_update = notifier, updates, on_update
         self.gateway, self.authenticate = gateway, authenticate
         self.hello_timeout, self.idle_timeout = hello_timeout, idle_timeout
         self.max_utterance = max_utterance
@@ -72,7 +73,7 @@ class WatchServer:
             frame, buffer = await self._read_frame(reader, buffer, self.hello_timeout)
             if frame.type != FrameType.HELLO:
                 raise ProtocolError("HELLO expected first")
-            device, credential = parse_hello(frame)
+            device, credential, version = parse_hello_full(frame)
             person = self.authenticate(credential)
             if not person:
                 await self._reject(reader, writer, b"access denied")
@@ -83,6 +84,10 @@ class WatchServer:
                 self.notifier.subscribe(person, waker)
                 pump = asyncio.create_task(self._push_notices(person, writer, wlock, wake))
                 wake.set()  # backlog from while the watch was offline
+            offer = self.updates.offer_for(version) if self.updates and version else None
+            if offer:
+                async with wlock:
+                    await self._send(writer, update_offer(offer.version, offer.size, offer.sha256, offer.notes))
             while True:
                 frame, buffer = await self._read_frame(reader, buffer, self.idle_timeout)
                 if frame.type == FrameType.AUDIO:
@@ -92,6 +97,13 @@ class WatchServer:
                 elif frame.type == FrameType.AUDIO_END:
                     pcm, audio = bytes(audio), bytearray()
                     await self._answer(writer, credential, pcm, device, wlock)
+                elif frame.type == FrameType.UPDATE_ACCEPT:
+                    await self._send_update(writer, wlock, frame.payload.decode(errors="replace"), person)
+                elif frame.type == FrameType.UPDATE_RESULT:
+                    ok, text = parse_update_result(frame)
+                    log.info("update result from %s: %s %s", person, "ok" if ok else "failed", text)
+                    if self.on_update:
+                        self.on_update(person, text, ok)
                 elif frame.type == FrameType.FEEDBACK:
                     positive, run_id = parse_feedback(frame)
                     self.gateway.thumbs(credential, run_id, positive)
@@ -110,6 +122,18 @@ class WatchServer:
                 pump.cancel()
                 self.notifier.unsubscribe(person, waker)
             writer.close()
+
+    async def _send_update(self, writer, wlock, version, person):
+        release = self.updates.latest() if self.updates else None
+        if not release or release.version != version:
+            async with wlock:
+                await self._send(writer, Frame(FrameType.ERROR, b"no such update"))
+            return
+        log.info("sending update %s to %s", version, person)
+        async with wlock:
+            for block in self.updates.chunks(release, REPLY_CHUNK):
+                await self._send(writer, Frame(FrameType.UPDATE_CHUNK, block))
+            await self._send(writer, Frame(FrameType.UPDATE_END, release.signature))
 
     async def _reject(self, reader, writer, message):
         """Send ERROR, then let the peer finish what it is sending. Closing at once makes the OS
