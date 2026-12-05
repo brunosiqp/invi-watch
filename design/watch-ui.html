@@ -53,7 +53,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
 <header>
   <span class="kicker">LILYGO T-Watch Ultra · 410 × 502 AMOLED</span>
   <h1>Invi no Pulso — a interface</h1>
-  <p class="lede">O cérebro do Invi vira uma rede neural viva: escuta, pensa e fala reagindo ao som. Quando ninguém está falando com ele, o relógio é um relógio de verdade, com a hora do seu aparelho. Toque na tela abaixo para conversar.</p>
+  <p class="lede">O Invi é um núcleo central ligado por linhas de rede neural: ele escuta, pensa e fala reagindo ao som. Quando ninguém está falando com ele, o relógio é só um relógio, limpo, com a hora do seu aparelho. Toque na tela abaixo para conversar.</p>
 </header>
 
 <div class="stage">
@@ -126,18 +126,23 @@ const NOTICES = [
 
 /* ---------- a rede neural ---------- */
 function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const rnd = mulberry(7), N = 76, nodes = [];
-for (let i = 0; i < N; i++) {
-  const y = 1 - 2 * (i + .5) / N, r = Math.sqrt(1 - y * y), th = i * 2.399963, k = .78 + .22 * rnd();
-  const x = Math.cos(th) * r * k, z = Math.sin(th) * r * k;
-  nodes.push({ x: x * 118 + (x > 0 ? 9 : -9), y: y * k * 92, z: z * 100 });   // dois hemisférios com uma fissura no meio
-}
+/* Um núcleo central e três camadas de nós ao redor, ligadas por linhas. Nada de formato de cérebro: o centro é o Invi. */
+const rnd = mulberry(7), nodes = [{ x: 0, y: 0, z: 0, s: 0 }], SHELLS = [[12, 46], [24, 82], [34, 118]];
+SHELLS.forEach(([cnt, R], si) => {
+  for (let i = 0; i < cnt; i++) {
+    const y = 1 - 2 * (i + .5) / cnt, r = Math.sqrt(1 - y * y), th = i * 2.399963 + si * 1.3, k = .94 + .12 * rnd();
+    nodes.push({ x: Math.cos(th) * r * R * k, y: y * R * k * .95, z: Math.sin(th) * r * R * k, s: si + 1 });
+  }
+});
+const N = nodes.length;
 const edges = [], seen = new Set(), adj = nodes.map(() => []);
+const link = (i, j) => { const key = i < j ? i + "-" + j : j + "-" + i; if (!seen.has(key)) { seen.add(key); edges.push([i, j]); adj[i].push(j); adj[j].push(i); } };
+const d2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
 nodes.forEach((a, i) => {
-  nodes.map((b, j) => [j, (a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2]).filter(p => p[0] !== i).sort((p, q) => p[1] - q[1]).slice(0, 3).forEach(([j]) => {
-    const key = i < j ? i + "-" + j : j + "-" + i;
-    if (!seen.has(key)) { seen.add(key); edges.push([i, j]); adj[i].push(j); adj[j].push(i); }
-  });
+  if (!i) return;
+  const near = (pred, n) => nodes.map((b, j) => [j, d2(a, b)]).filter(([j]) => j !== i && pred(nodes[j])).sort((p, q) => p[1] - q[1]).slice(0, n).forEach(([j]) => link(i, j));
+  near(b => b.s === a.s, 2);                       // vizinhos da mesma camada
+  near(b => b.s === a.s - 1, a.s === 1 ? 1 : 2);   // ligações para dentro; a camada 1 liga direto no núcleo
 });
 const dist = new Array(N).fill(-1); dist[0] = 0;
 for (let q = [0], h = 0; h < q.length; h++) adj[q[h]].forEach(n => { if (dist[n] < 0) { dist[n] = dist[q[h]] + 1; q.push(n); } });
@@ -246,7 +251,13 @@ function voiceEnv(t, g) {
   return clamp(w * gate * g * 1.15, 0, 1);
 }
 function spawn(a, b, sp) { if (signals.length < 170) signals.push({ a, b, p: 0, sp: sp || (1.4 + Math.random() * 1.8) * MOTION + .3 }); }
-function ignite(i, v) { act[i] = Math.min(1, act[i] + v); if (Math.random() < .7) { const n = adj[i]; spawn(i, n[(Math.random() * n.length) | 0]); } }
+/* Ouvindo: os sinais correm de fora para o núcleo. Pensando e falando: do núcleo para fora. */
+const dirNow = () => S === "listen" ? -1 : (S === "speak" || S === "think") ? 1 : 0;
+function step(i, dir) { const n = adj[i]; let c = dir ? n.filter(k => dir > 0 ? dist[k] > dist[i] : dist[k] < dist[i]) : n; if (!c.length) c = n; return c[(Math.random() * c.length) | 0]; }
+const outer = nodes.map((n, i) => n.s === 3 ? i : -1).filter(i => i >= 0), inner = nodes.map((n, i) => n.s === 1 ? i : -1).filter(i => i >= 0);
+function pickStart() { if (S === "listen") return outer[(Math.random() * outer.length) | 0]; if (S === "speak" || S === "think") return inner[(Math.random() * inner.length) | 0]; return (Math.random() * N) | 0; }
+let coreE = 0;
+function ignite(i, v) { act[i] = Math.min(1, act[i] + v); if (Math.random() < .7) spawn(i, step(i, dirNow())); }
 function wrap(text, w, font) {
   ctx.font = font; const words = text.split(" "), lines = []; let line = "";
   for (const wd of words) { const t = line ? line + " " + wd : wd; if (ctx.measureText(t).width > w && line) { lines.push(line); line = wd; } else line = t; }
@@ -277,7 +288,7 @@ function frame() {
   if (hasNotice) tc = hasNotice.sev === 2 ? PAL.crit : hasNotice.sev === 1 ? PAL.warn : tc;
   for (let i = 0; i < 3; i++) col[i] = lerp(col[i], tc[i], Math.min(1, dt * 5));
   netAct = lerp(netAct, active ? 1 : 0, Math.min(1, dt * 4));
-  netA = lerp(netA, active ? (S === "show" ? .55 : 1) : .2, Math.min(1, dt * 4));
+  netA = lerp(netA, active ? (S === "show" ? .55 : 1) : .1, Math.min(1, dt * 4));
   hudAct = lerp(hudAct, active ? 1 : 0, Math.min(1, dt * 5));
 
   /* dinâmica da rede */
@@ -285,12 +296,16 @@ function frame() {
   let rate = 0.9;
   if (S === "listen") rate = 3 + level * 46; else if (S === "speak") rate = 5 + level * 52; else if (S === "think") rate = 14; else if (S === "show") rate = 1.5;
   rate *= MOTION > .5 ? 1 : .5;
-  tickAcc += rate * dt; while (tickAcc >= 1) { tickAcc -= 1; ignite((Math.random() * N) | 0, .45 + level * .55); }
-  if (S === "think") { const tw = (t * 6) % (maxDist + 7); for (let i = 0; i < N; i++) if (Math.abs(dist[i] - tw) < .8) act[i] = 1; }
+  tickAcc += rate * dt; while (tickAcc >= 1) { tickAcc -= 1; ignite(pickStart(), .45 + level * .55); }
+  const coreTarget = S === "clock" ? .2 + .12 * Math.sin(t * 1.3) : S === "think" ? .55 + .2 * Math.sin(t * 7) : level;
+  coreE = Math.min(1.4, coreE + (coreTarget - coreE) * Math.min(1, dt * 9)); act[0] = Math.min(1, coreE);
+  if (S === "think") { const tw = (t * 4) % (maxDist + 7); for (let i = 0; i < N; i++) if (Math.abs(dist[i] - tw) < .8) act[i] = 1; }
   signals = signals.filter(s => {
     s.p += s.sp * dt * (1 + level);
-    if (s.p >= 1) { act[s.b] = Math.min(1, act[s.b] + .5); const chain = S === "clock" ? .12 : .55 + level * .3;
-      if (Math.random() < chain) { const n = adj[s.b].filter(k => k !== s.a); if (n.length) spawn(s.b, n[(Math.random() * n.length) | 0]); } return false; }
+    if (s.p >= 1) { act[s.b] = Math.min(1, act[s.b] + .5); const dir = dirNow(), chain = S === "clock" ? .12 : .6 + level * .3;
+      if (s.b === 0) coreE = Math.min(1.4, coreE + .22);                       // chegou ao núcleo: ele acende
+      else if (!(dir > 0 && dist[s.b] === maxDist) && Math.random() < chain) spawn(s.b, step(s.b, dir));
+      return false; }
     return true;
   });
 
@@ -322,6 +337,18 @@ function frame() {
     ctx.fillStyle = rgba(col, netA * depth * (.42 + a * .58)); ctx.beginPath(); ctx.arc(q.X, q.Y, r, 0, 6.3); ctx.fill();
     if (a > .12) { ctx.fillStyle = rgba(col, netA * a * .22); ctx.beginPath(); ctx.arc(q.X, q.Y, r * 3.4, 0, 6.3); ctx.fill(); }
   });
+  /* o núcleo: halo, anéis inclinados e um centro quente que cresce com a voz */
+  const c0 = proj[0], ce = clamp(coreE, 0, 1.4), base = 9 + ce * 15 + Math.sin(t * 3) * 1.1;
+  const hg = ctx.createRadialGradient(c0.X, c0.Y, 0, c0.X, c0.Y, base * 5.5);
+  hg.addColorStop(0, rgba(col, netA * (.6 + ce * .3))); hg.addColorStop(.35, rgba(col, netA * .2)); hg.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(c0.X, c0.Y, base * 5.5, 0, 6.3); ctx.fill();
+  for (let k = 0; k < 3; k++) {
+    const rx = base * (1.9 + k * .7) + ce * 8;
+    ctx.strokeStyle = rgba(col, netA * (.35 + ce * .4)); ctx.lineWidth = 1 + ce * 1.2; ctx.beginPath();
+    ctx.ellipse(c0.X, c0.Y, rx, rx * (.32 + .15 * k), t * (.6 + k * .4) * MOTION * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
+  }
+  ctx.fillStyle = rgba(col, netA * .9); ctx.beginPath(); ctx.arc(c0.X, c0.Y, base * .85, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba([255, 255, 255], netA * .95); ctx.beginPath(); ctx.arc(c0.X, c0.Y, base * .5, 0, 6.3); ctx.fill();
   ctx.globalCompositeOperation = "source-over";
 
   drawHud(t, now);
@@ -331,61 +358,47 @@ function frame() {
 }
 
 function drawHud(t, now) {
-  const d = new Date(), sec = d.getSeconds() + d.getMilliseconds() / 1000, R = 190;
+  /* Minimalista no relógio: só um fio de segundos. Os enfeites aparecem quando o Invi está ativo (hudAct). */
+  const d = new Date(), sec = d.getSeconds() + d.getMilliseconds() / 1000, R = 192, a0 = -Math.PI / 2;
   ctx.save(); ctx.translate(CX, CY); ctx.lineCap = "round";
-  for (let i = 0; i < 60; i++) {
-    const a = i / 60 * Math.PI * 2 - Math.PI / 2, major = i % 5 === 0, r1 = R, r2 = R - (major ? 10 : 5);
-    ctx.strokeStyle = rgba(col, major ? .75 : .28); ctx.lineWidth = major ? 1.6 : 1;
-    ctx.beginPath(); ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
+  if (hudAct > .02) {
+    for (let i = 0; i < 60; i++) {
+      const a = i / 60 * Math.PI * 2 + a0, major = i % 5 === 0, r2 = R - (major ? 9 : 4);
+      ctx.strokeStyle = rgba(col, hudAct * (major ? .7 : .25)); ctx.lineWidth = major ? 1.5 : 1;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
+    }
+    ctx.setLineDash([3, 9]); ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(col, .45 * hudAct);
+    ctx.beginPath(); ctx.arc(0, 0, 168, t * .35 * MOTION, t * .35 * MOTION + 4.2); ctx.stroke(); ctx.setLineDash([]);
   }
-  /* arcos giratórios */
-  ctx.setLineDash([3, 9]); ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(col, .35 + .2 * hudAct);
-  ctx.beginPath(); ctx.arc(0, 0, 168, t * .35 * MOTION, t * .35 * MOTION + 4.2); ctx.stroke();
-  ctx.setLineDash([]); ctx.strokeStyle = rgba(PAL.gold, .35); ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.arc(0, 0, 160, -t * .5 * MOTION, -t * .5 * MOTION + 1.1); ctx.stroke();
-  /* progresso: segundos no relógio, volume nos demais */
-  const frac = S === "clock" ? sec / 60 : clamp(level, .02, 1) * .92;
-  ctx.strokeStyle = rgba(col, .95); ctx.lineWidth = 3; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = 10;
-  ctx.beginPath(); ctx.arc(0, 0, 176, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2); ctx.stroke();
-  ctx.shadowBlur = 0; ctx.restore();
-  /* cantos */
-  ctx.strokeStyle = rgba(col, .55); ctx.lineWidth = 1.5; ctx.lineCap = "square";
-  [[14, 14, 1, 1], [W - 14, 14, -1, 1], [14, H - 14, 1, -1], [W - 14, H - 14, -1, -1]].forEach(([x, y, sx, sy]) => {
-    ctx.beginPath(); ctx.moveTo(x, y + sy * 26); ctx.lineTo(x, y); ctx.lineTo(x + sx * 26, y); ctx.stroke();
-  });
+  /* um fio fino que mostra os segundos; vira o medidor de volume quando o Invi escuta ou fala */
+  const frac = S === "clock" ? sec / 60 : clamp(level, .02, 1) * .92, w = lerp(1.6, 3, hudAct);
+  ctx.strokeStyle = rgba(col, lerp(.55, .95, hudAct)); ctx.lineWidth = w; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = lerp(6, 10, hudAct);
+  ctx.beginPath(); ctx.arc(0, 0, R - 4, a0, a0 + frac * Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0;
+  const ha = a0 + frac * Math.PI * 2;                       // a cabeça do arco, um ponto de luz
+  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(Math.cos(ha) * (R - 4), Math.sin(ha) * (R - 4), lerp(2.4, 3.2, hudAct), 0, 6.3); ctx.fill();
+  ctx.restore();
+  if (hudAct > .02) {
+    ctx.strokeStyle = rgba(col, .55 * hudAct); ctx.lineWidth = 1.5; ctx.lineCap = "square";
+    [[14, 14, 1, 1], [W - 14, 14, -1, 1], [14, H - 14, 1, -1], [W - 14, H - 14, -1, -1]].forEach(([x, y, sx, sy]) => {
+      ctx.beginPath(); ctx.moveTo(x, y + sy * 26); ctx.lineTo(x, y); ctx.lineTo(x + sx * 26, y); ctx.stroke();
+    });
+  }
 }
 
 let batt = 82; if (navigator.getBattery) navigator.getBattery().then(b => { batt = Math.round(b.level * 100); }).catch(() => {});
 const MONO = "'IBM Plex Mono', Consolas, monospace";
 function drawClock() {
-  const d = new Date(), p = n => String(n).padStart(2, "0"), h = d.getHours(), m = d.getMinutes(), s = d.getSeconds() + d.getMilliseconds() / 1000;
-  /* ponteiros analógicos, discretos, atrás da hora digital */
-  ctx.save(); ctx.translate(CX, CY); ctx.lineCap = "round";
-  const hand = (ang, len, w, a, glow) => { ctx.strokeStyle = rgba(col, a); ctx.lineWidth = w; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = glow;
-    ctx.beginPath(); ctx.moveTo(-Math.cos(ang) * 14, -Math.sin(ang) * 14); ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len); ctx.stroke(); ctx.shadowBlur = 0; };
-  const up = -Math.PI / 2;
-  hand(up + ((h % 12) + m / 60) / 12 * Math.PI * 2, 100, 3, .38, 8);
-  hand(up + (m + s / 60) / 60 * Math.PI * 2, 148, 2, .38, 8);
-  hand(up + s / 60 * Math.PI * 2, 168, 1.2, .95, 10);
-  ctx.fillStyle = rgba(col, 1); ctx.beginPath(); ctx.arc(0, 0, 3, 0, 6.3); ctx.fill();
-  ctx.restore();
-  ctx.fillStyle = rgba(col, .8); ctx.font = `500 11px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  [["12", 0, -150], ["3", 150, 0], ["6", 0, 150], ["9", -150, 0]].forEach(([l, x, y]) => ctx.fillText(l, CX + x, CY + y));
-  /* data e hora */
-  ctx.textBaseline = "alphabetic"; ctx.letterSpacing = "4px"; ctx.fillStyle = rgba(PAL.gold, .95); ctx.font = `500 13px ${MONO}`;
-  ctx.fillText(DIAS[d.getDay()], CX, CY - 58);
-  ctx.letterSpacing = "2px"; ctx.fillStyle = rgba(col, .9); ctx.fillText(`${p(d.getDate())} ${MESES[d.getMonth()]} ${d.getFullYear()}`, CX, CY - 38); ctx.letterSpacing = "0px";
-  ctx.shadowColor = rgba(col, .8); ctx.shadowBlur = 18; ctx.fillStyle = "#eaf8ff"; ctx.font = `300 82px ${MONO}`; ctx.textAlign = "center";
-  const colon = Math.floor(s * 2) % 2 === 0 ? ":" : " ";
-  ctx.fillText(p(h) + colon + p(m), CX, CY + 48); ctx.shadowBlur = 0;
-  ctx.fillStyle = rgba(col, .95); ctx.font = `400 20px ${MONO}`; ctx.fillText(p(Math.floor(s)), CX, CY + 80);
-  /* status */
-  const pulse = .6 + .4 * Math.sin(performance.now() / 500);
-  ctx.fillStyle = rgba(PAL.speak, pulse); ctx.beginPath(); ctx.arc(CX - 52, CY + 112, 3.5, 0, 6.3); ctx.fill();
-  ctx.fillStyle = rgba(col, .85); ctx.font = `500 12px ${MONO}`; ctx.letterSpacing = "3px"; ctx.textAlign = "left"; ctx.fillText("INVI · PRONTO", CX - 40, CY + 116); ctx.letterSpacing = "0px";
-  ctx.textAlign = "right"; ctx.fillStyle = rgba(col, .8); ctx.font = `400 12px ${MONO}`; ctx.fillText(batt + "%", W - 44, 52);
-  ctx.strokeStyle = rgba(col, .8); ctx.lineWidth = 1.2; ctx.strokeRect(W - 40, 43, 16, 8); ctx.fillStyle = rgba(col, .8); ctx.fillRect(W - 38.5, 44.5, 13 * batt / 100, 5);
-  ctx.textAlign = "left"; ctx.fillStyle = rgba(col, .9); ctx.font = `500 12px ${MONO}`; ctx.letterSpacing = "3px"; ctx.fillText("INVI", 44, 52); ctx.letterSpacing = "0px";
+  /* A hora é a protagonista. Uma linha de data, um ponto de "Invi pronto" e a bateria bem discreta. */
+  const d = new Date(), p = n => String(n).padStart(2, "0"), s = d.getSeconds() + d.getMilliseconds() / 1000;
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  ctx.shadowColor = rgba(col, .7); ctx.shadowBlur = 22; ctx.fillStyle = "#f2fbff"; ctx.font = `200 104px ${MONO}`;
+  const colon = Math.floor(s) % 2 === 0 ? ":" : " ";
+  ctx.fillText(p(d.getHours()) + colon + p(d.getMinutes()), CX, CY + 22); ctx.shadowBlur = 0;
+  ctx.letterSpacing = "5px"; ctx.fillStyle = rgba(col, .8); ctx.font = `400 13px ${MONO}`;
+  ctx.fillText(`${DIAS[d.getDay()].slice(0, 3)} · ${p(d.getDate())} ${MESES[d.getMonth()]}`, CX, CY + 64); ctx.letterSpacing = "0px";
+  const pulse = .55 + .45 * Math.sin(performance.now() / 700);
+  ctx.fillStyle = rgba(PAL.speak, pulse); ctx.beginPath(); ctx.arc(CX, CY + 98, 3, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba(col, .45); ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px"; ctx.fillText(batt + "%", CX, H - 38); ctx.letterSpacing = "0px";
 }
 function drawActive(el_s, t) {
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.letterSpacing = "6px";
