@@ -5,7 +5,7 @@ A frame is `type (1 byte) | payload length (4 bytes, big endian) | payload`. Max
 
 | Type | Id | Direction | Payload |
 |---|---|---|---|
-| HELLO | 1 | watch -> gateway | `device_id` NUL `credential` (utf-8) |
+| HELLO | 1 | watch -> gateway | `device_id` NUL `credential` [NUL `firmware version`] (utf-8). The version is optional; with it the gateway can offer an update |
 | AUDIO | 2 | watch -> gateway | one chunk of PCM |
 | AUDIO_END | 3 | watch -> gateway | empty; the utterance is over |
 | FEEDBACK | 4 | watch -> gateway | 1 byte (1 up, 0 down) + run id |
@@ -13,6 +13,16 @@ A frame is `type (1 byte) | payload length (4 bytes, big endian) | payload`. Max
 | AUDIO_REPLY | 6 | gateway -> watch | one chunk of PCM |
 | DONE | 7 | gateway -> watch | run id (utf-8) |
 | ERROR | 8 | gateway -> watch | message (utf-8) |
+| NOTICE | 9 | gateway -> watch | 1 byte severity (0 info, 1 warning, 2 critical) + text. Valid in any state; never changes the conversation |
+| UPDATE_OFFER | 10 | gateway -> watch | `version` NUL `size` NUL `sha256 hex` NUL `notes` (utf-8). Only to a watch that reported an older version |
+| UPDATE_ACCEPT | 11 | watch -> gateway | the version the person agreed to install |
+| UPDATE_CHUNK | 12 | gateway -> watch | firmware bytes, at most 8,192 per frame |
+| UPDATE_END | 13 | gateway -> watch | the release signature (ECDSA P-256, DER) |
+| UPDATE_RESULT | 14 | watch -> gateway | 1 byte (1 installed, 0 failed) + version or reason |
+
+Updates (`docs/UPDATES.md`): `UPDATE_OFFER`, the person taps, `UPDATE_ACCEPT`, `UPDATE_CHUNK`*,
+`UPDATE_END`, then the watch checks size, SHA-256 and the signature itself, installs, sends
+`UPDATE_RESULT` and reboots. The gateway only serves files.
 
 Flow: `HELLO`, then `AUDIO`* and `AUDIO_END`; the gateway answers `TEXT`, `AUDIO_REPLY`* and
 `DONE` (or `ERROR`). After `DONE`, the watch may send `FEEDBACK` with that run id.
