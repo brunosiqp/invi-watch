@@ -58,7 +58,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6
 <div class="stage">
   <div class="watchwrap">
     <div class="bezel" id="bezel"><canvas id="c" width="820" height="1004" role="img" aria-label="Relógio com a hora atual. Toque para falar com o Invi." tabindex="0"></canvas></div>
-    <p class="hint">Toque (ou Enter) para falar. Toque de novo para encerrar a fala. Com a resposta na tela, a parte de baixo vale como 👍 e 👎.</p>
+    <p class="hint"><b>Toque</b> abre o relógio · <b>toque duplo</b> abre o Invi · <b>segurar</b> apaga a tela. Na tela do Invi, um toque fala com ele; outro toque encerra a fala. Com a resposta na tela, a parte de baixo vale como 👍 e 👎. Sem ação, o Invi volta ao relógio em 25 s e o relógio apaga em 60 s.</p>
   </div>
 
   <aside>
@@ -66,7 +66,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6
       <h2>Estado</h2>
       <div class="state" aria-live="polite">Interface: <b id="uiState">Relógio</b><br>Firmware (Session): <b id="fwState">Idle</b></div>
       <div class="row" role="group" aria-label="Forçar um estado">
-        <button data-s="clock">Relógio</button><button data-s="listen">Ouvindo</button><button data-s="think">Pensando</button><button data-s="speak">Falando</button>
+        <button data-s="clock">Relógio</button><button data-s="calm">Invi calmo</button><button data-s="sleep">Repouso</button><button data-s="listen">Ouvindo</button><button data-s="think">Pensando</button><button data-s="speak">Falando</button>
       </div>
       <div class="row" role="group" aria-label="Simular um aviso do monitoramento">
         <button data-n="0">Aviso: info</button><button data-n="1">Aviso: atenção</button><button data-n="2">Aviso: crítico</button>
@@ -86,7 +86,9 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6
       <h2>Cada tela e o seu gatilho</h2>
       <table class="mapt">
         <tr><th>Tela</th><th>Quando</th></tr>
-        <tr><td>Relógio</td><td>Session em Idle, tela em modo ambiente</td></tr>
+        <tr><td>Relógio</td><td>Session em Idle, tela em modo ambiente; toque simples abre</td></tr>
+        <tr><td>Invi (calmo)</td><td>Toque duplo: o núcleo respira devagar, quase parado, pronto para ouvir</td></tr>
+        <tr><td>Repouso</td><td>Segurar a tela, ou 60 s sem ação no relógio: tela apagada, só um aviso a acende</td></tr>
         <tr><td>Ouvindo</td><td>Recording: as palavras da pergunta correm da borda até o núcleo, que acende com o volume</td></tr>
         <tr><td>Pensando</td><td>Waiting: pulsos saem do núcleo e atravessam as camadas, uma a uma</td></tr>
         <tr><td>Falando</td><td>AUDIO_REPLY tocando: o núcleo pulsa com a voz e a resposta sai dele palavra por palavra</td></tr>
@@ -173,14 +175,19 @@ const SX = new Float32Array(N), SY = new Float32Array(N);
 
 /* ---------- estado ---------- */
 let S = "clock", S0 = 0, level = 0, hasNotice = null;
+/* Navegação: toque simples = relógio · toque duplo = Invi calmo · segurar = repouso.
+   Sem ação, o Invi volta ao relógio e o relógio apaga a tela (tempos de referência do relógio real). */
+const CALM_TO_CLOCK = 25, CLOCK_TO_SLEEP = 60, DOUBLE_MS = 300, HOLD_MS = 650;
+let lastAct = performance.now() / 1000, ph = 0, spd = .3;
+const isActive = s => s === "listen" || s === "think" || s === "speak" || s === "show";
 let cur = QA[0], speakDur = 5, token = 0, touchResolve = null, demoOn = false;
 const col = G.slice();
 let netA = .1, netAct = 0, hudAct = 0, coreE = 0;
 const shellE = new Float32Array(4);
 let pulses = [], words = [], tickAcc = 0, wordIdx = 0, lastWordAt = -1, focus = 0;
 const mic = { on:false, level:0, analyser:null, buf:null, stream:null };
-const fwMap = { clock:"Idle", listen:"Recording", think:"Waiting", speak:"Waiting (AUDIO_REPLY chegando)", show:"Showing" };
-const uiMap = { clock:"Relógio", listen:"Ouvindo", think:"Pensando", speak:"Falando", show:"Resposta na tela" };
+const fwMap = { clock:"Idle", calm:"Idle (tela Invi)", sleep:"Idle (tela apagada)", listen:"Recording", think:"Waiting", speak:"Waiting (AUDIO_REPLY chegando)", show:"Showing" };
+const uiMap = { clock:"Relógio", calm:"Invi (calmo)", sleep:"Repouso (tela apagada)", listen:"Ouvindo", think:"Pensando", speak:"Falando", show:"Resposta na tela" };
 const el = id => document.getElementById(id);
 const logLines = [];
 function ev(msg) {
@@ -190,10 +197,10 @@ function ev(msg) {
   el("log").textContent = logLines.join("\n");
 }
 function setState(s) {
-  S = s; S0 = performance.now() / 1000; wordIdx = 0; lastWordAt = -1;
+  S = s; S0 = performance.now() / 1000; lastAct = S0; wordIdx = 0; lastWordAt = -1;
   if (s === "think") focus = (Math.random() * KN.length) | 0;
   el("uiState").textContent = uiMap[s]; el("fwState").textContent = fwMap[s];
-  cv.setAttribute("aria-label", s === "clock" ? "Relógio com a hora atual. Toque para falar com o Invi." : "Invi: " + uiMap[s].toLowerCase());
+  cv.setAttribute("aria-label", s === "clock" ? "Relógio com a hora atual. Toque duas vezes para abrir o Invi." : s === "sleep" ? "Tela apagada. Toque para ver o relógio." : "Invi: " + uiMap[s].toLowerCase());
 }
 const sleep = (ms, tk) => new Promise(r => setTimeout(() => r(tk === token), ms));
 
@@ -220,7 +227,7 @@ async function conversation(qa, fromPhase) {
   ev("← DONE (run id)");
   setState("show");
   if (!await sleep(4200, tk)) return;
-  setState("clock"); ev("tela volta ao relógio");
+  setState("calm"); ev("resposta lida · Invi calmo");
 }
 function force(s) {
   token++; stopSpeech();
@@ -230,6 +237,7 @@ function force(s) {
 function stopSpeech() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 function showNotice(sev, text) {
   const t = performance.now() / 1000;
+  if (S === "sleep") { setState("clock"); ev("aviso acende a tela"); }
   hasNotice = { sev, text, t0: t, until: t + 3 + text.length * (sev === 2 ? .028 : .04) + (sev === 2 ? 5 : 3) };
   ev("← NOTICE sev=" + sev);
   if (!reduce) { const b = el("bezel"); b.classList.remove("buzz"); void b.offsetWidth; if (sev > 0) b.classList.add("buzz"); }
@@ -249,14 +257,39 @@ async function demoLoop() {
 }
 
 /* ---------- entrada ---------- */
-function touch(x, y) {
-  if (S === "show" && y > 440) { ev("→ FEEDBACK " + (x < W / 2 ? "👍" : "👎")); token++; setState("clock"); return; }
-  if (S === "clock") { demoOn = false; syncButtons(); ev("toque"); conversation(QA[Math.floor(Math.random() * QA.length)]); }
-  else if (S === "listen" && touchResolve) touchResolve();
-  else if (S === "show") { token++; setState("clock"); }
+/* Tela Invi (calmo): toque simples fala com o Invi. Relógio/repouso: toque simples abre o relógio, toque duplo abre o Invi. */
+let tapTimer = null, holdTimer = null, held = false;
+function clearTaps() { clearTimeout(tapTimer); tapTimer = null; }
+function single(x, y) {
+  lastAct = performance.now() / 1000;
+  if (S === "sleep") { setState("clock"); ev("toque → relógio"); }
+  else if (S === "clock") ev("toque simples · já é o relógio");
+  else if (S === "calm") { demoOn = false; syncButtons(); ev("toque"); conversation(QA[Math.floor(Math.random() * QA.length)]); }
 }
-cv.addEventListener("pointerdown", e => { const r = cv.getBoundingClientRect(); touch((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H); });
-cv.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); touch(W / 2, 100); } });
+function tapStart(x, y) {
+  lastAct = performance.now() / 1000;
+  if (isActive(S)) {
+    if (S === "show" && y > 440) { ev("→ FEEDBACK " + (x < W / 2 ? "👍" : "👎")); token++; setState("calm"); }
+    else if (S === "listen" && touchResolve) touchResolve();
+    else if (S === "show") { token++; setState("calm"); }
+    return;
+  }
+  if (tapTimer) { clearTaps(); setState("calm"); ev("toque duplo → Invi"); return; }
+  tapTimer = setTimeout(() => { tapTimer = null; single(x, y); }, DOUBLE_MS);
+}
+function pos(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+cv.addEventListener("pointerdown", e => {
+  held = false; clearTimeout(holdTimer);
+  if (!isActive(S) && S !== "sleep") holdTimer = setTimeout(() => { held = true; clearTaps(); setState("sleep"); ev("toque longo → repouso"); }, HOLD_MS);
+  const [x, y] = pos(e); cv._p = [x, y];
+  if (isActive(S)) tapStart(x, y);
+});
+cv.addEventListener("pointerup", () => { clearTimeout(holdTimer); if (held) { held = false; return; } if (!isActive(S) && cv._p) { tapStart(cv._p[0], cv._p[1]); } cv._p = null; });
+cv.addEventListener("pointerleave", () => { clearTimeout(holdTimer); });
+cv.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tapStart(W / 2, 100); }
+  if (e.key === "d") { e.preventDefault(); clearTaps(); setState("calm"); ev("atalho → Invi"); }
+});
 document.querySelectorAll("[data-s]").forEach(b => b.addEventListener("click", () => { demoOn = false; syncButtons(); force(b.dataset.s); }));
 document.querySelectorAll("[data-n]").forEach(b => b.addEventListener("click", () => { const n = NOTICES[+b.dataset.n]; showNotice(n[0], n[1]); }));
 el("demo").addEventListener("click", () => { demoOn = !demoOn; syncButtons(); if (demoOn) { token++; setState("clock"); demoLoop(); } else { token++; stopSpeech(); setState("clock"); } });
@@ -304,32 +337,39 @@ function rot(M, x, y, z) { RX = M[0] * x + M[1] * y + M[2] * z; RY = M[3] * x + 
 let last = performance.now() / 1000;
 function frame() {
   const now = performance.now() / 1000, dt = Math.min(.05, now - last); last = now; const t = now;
-  const el_s = t - S0, active = S !== "clock";
+  const el_s = t - S0, active = S !== "clock" && S !== "sleep", calm = S === "calm";
+  /* tempos sem ação: Invi → relógio → tela apagada */
+  if (calm && t - lastAct > CALM_TO_CLOCK) { setState("clock"); ev("sem ação · volta ao relógio"); }
+  else if (S === "clock" && t - lastAct > CLOCK_TO_SLEEP) { setState("sleep"); ev("sem ação · tela apagada"); }
+  if (S === "sleep") { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); drawNotice(t); setTimeout(() => requestAnimationFrame(frame), 120); return; }
+  /* velocidade de giro: bem lenta na tela calma, lenta ao ouvir/pensar/falar; o volume só acelera um pouco */
+  spd += ((calm ? .16 : active ? .34 : .2) - spd) * Math.min(1, dt * 2); ph += dt * spd * MOTION;
 
   /* nível de áudio: microfone de verdade ou voz simulada */
   let target = 0;
   if (S === "listen") {
     if (mic.on) { mic.analyser.getByteTimeDomainData(mic.buf); let s = 0; for (const v of mic.buf) { const d = (v - 128) / 128; s += d * d; } mic.level = clamp(Math.sqrt(s / mic.buf.length) * 5, 0, 1); target = mic.level; }
     else target = voiceEnv(t, .85);
-  } else if (S === "speak") target = voiceEnv(t, 1);
-  else if (S === "think") target = .3 + .12 * Math.sin(t * 6);
+  } else if (S === "speak") target = voiceEnv(t, 1) * .8;
+  else if (S === "think") target = .26 + .08 * Math.sin(t * 2.2);
+  else if (calm) target = .05 + .035 * Math.sin(t * .9);
   level += (target - level) * Math.min(1, dt * 14);
 
   netAct = lerp(netAct, active ? 1 : 0, Math.min(1, dt * 4));
-  netA = lerp(netA, active ? (S === "show" ? .6 : 1) : .1, Math.min(1, dt * 4));
-  hudAct = lerp(hudAct, active ? 1 : 0, Math.min(1, dt * 5));
+  netA = lerp(netA, active ? (S === "show" ? .6 : calm ? .62 : 1) : .1, Math.min(1, dt * 4));
+  hudAct = lerp(hudAct, active ? (calm ? .3 : 1) : 0, Math.min(1, dt * 5));
   const A = clamp((netA - .1) / .9, 0, 1);
 
-  const coreTarget = S === "clock" ? .2 + .12 * Math.sin(t * 1.3) : S === "think" ? .55 + .2 * Math.sin(t * 7) : level;
+  const coreTarget = S === "clock" ? .2 + .12 * Math.sin(t * 1.3) : calm ? .24 + .1 * Math.sin(t * .9) : S === "think" ? .45 + .12 * Math.sin(t * 2.6) : level;
   coreE = Math.min(1.4, coreE + (coreTarget - coreE) * Math.min(1, dt * 9));
   for (let k = 0; k < 4; k++) shellE[k] *= Math.exp(-dt * 1.8);
 
   /* pulsos e palavras */
   if (A > .05 && S !== "show") {
-    const dir = S === "listen" ? -1 : 1, rate = (S === "listen" ? 5 + level * 42 : S === "speak" ? 7 + level * 50 : 18) * (MOTION > .5 ? 1 : .5);
+    const dir = S === "listen" ? -1 : 1, rate = (calm ? 1.1 : S === "listen" ? 3 + level * 20 : S === "speak" ? 4 + level * 24 : 8) * (MOTION > .5 ? 1 : .5);
     tickAcc += rate * dt; while (tickAcc >= 1) { tickAcc -= 1; spawnPulse(dir); }
-    const wordEvery = S === "listen" ? .3 : S === "speak" ? speakDur / Math.max(1, cur.a.split(" ").length) : .4;
-    if (el_s - lastWordAt > wordEvery) {
+    const wordEvery = S === "listen" ? .3 : S === "speak" ? speakDur / Math.max(1, cur.a.split(" ").length) : .75;
+    if (!calm && el_s - lastWordAt > wordEvery) {
       lastWordAt = el_s;
       if (S === "listen") { const ws = cur.q.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++], -1); }
       else if (S === "speak") { const ws = cur.a.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++].replace(/[.,]/g, ""), 1); }
@@ -337,7 +377,7 @@ function frame() {
     }
   }
   pulses = pulses.filter(p => {
-    p.t += p.sp * dt * (1 + level);
+    p.t += p.sp * dt * (calm ? .45 : .62 + level * .4);
     const seg = Math.min(p.path.length - 1, Math.floor(p.t)); shellE[nodes[p.path[seg]].s] = Math.min(1, shellE[nodes[p.path[seg]].s] + dt * 2.6);
     if (p.t >= p.path.length - 1) { if (p.dir < 0) coreE = Math.min(1.4, coreE + .16); return false; }
     return true;
@@ -346,15 +386,15 @@ function frame() {
 
   /* ---- fundo ---- */
   ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-  const ay = Math.sin(t * .23 * MOTION) * .5, ax = .34; cyR = Math.cos(ay); syR = Math.sin(ay); cxR = Math.cos(ax); sxR = Math.sin(ax);
+  const ay = Math.sin(ph * .9) * .5, ax = .34; cyR = Math.cos(ay); syR = Math.sin(ay); cxR = Math.cos(ax); sxR = Math.sin(ax);
   const g = ctx.createRadialGradient(CX, CY, 8, CX, CY, 190);
   g.addColorStop(0, rgba(col, (.04 + coreE * .22) * (.3 + netAct))); g.addColorStop(1, rgba(col, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   ctx.globalCompositeOperation = "lighter";
   if (A > .01) {
-    const sp = (1 + level * 1.5) * MOTION;
-    const Ms = [rotMat(t * .62 * sp, t * .48 * sp, t * .1 * sp), rotMat(-t * .36 * sp, t * .3 * sp, -t * .18 * sp), rotMat(t * .2 * sp, -t * .26 * sp, t * .08 * sp)];
+    const q = ph * (1 + level * .35);
+    const Ms = [rotMat(q * .62, q * .48, q * .1), rotMat(-q * .36, q * .3, -q * .18), rotMat(q * .2, -q * .26, q * .08)];
     const br = [1 + level * .06 + shellE[1] * .05, 1 + level * .1 + shellE[2] * .06, 1 + level * .15 + shellE[3] * .07];
     P(0, 0, 0); SX[0] = PX; SY[0] = PY;
     for (let i = 1; i < N; i++) {
@@ -380,8 +420,8 @@ function frame() {
       for (let j = 0; j <= 96; j++) { const a = j / 96 * 6.2832; rot(rg.M, Math.cos(a) * rg.R, 0, Math.sin(a) * rg.R); P(RX, RY, RZ); j ? ctx.lineTo(PX, PY) : ctx.moveTo(PX, PY); }
       ctx.stroke();
       ctx.fillStyle = rgba(G, .55 * A);
-      for (let j = 0; j < rg.n; j++) { const a = j / rg.n * 6.2832 + t * rg.w * MOTION * (1 + level); rot(rg.M, Math.cos(a) * rg.R, 0, Math.sin(a) * rg.R); P(RX, RY, RZ); ctx.fillRect(PX, PY, PP > 1.04 ? 1.5 : 1, PP > 1.04 ? 1.5 : 1); }
-      const sa = t * rg.w * 3 * MOTION; rot(rg.M, Math.cos(sa) * rg.R, 0, Math.sin(sa) * rg.R); P(RX, RY, RZ);
+      for (let j = 0; j < rg.n; j++) { const a = j / rg.n * 6.2832 + ph * rg.w * 1.2; rot(rg.M, Math.cos(a) * rg.R, 0, Math.sin(a) * rg.R); P(RX, RY, RZ); ctx.fillRect(PX, PY, PP > 1.04 ? 1.5 : 1, PP > 1.04 ? 1.5 : 1); }
+      const sa = ph * rg.w * 2.2; rot(rg.M, Math.cos(sa) * rg.R, 0, Math.sin(sa) * rg.R); P(RX, RY, RZ);
       ctx.fillStyle = rgba([255, 255, 255], .9 * A); ctx.beginPath(); ctx.arc(PX, PY, 2, 0, 6.3); ctx.fill();
       ctx.fillStyle = rgba(G, .3 * A); ctx.beginPath(); ctx.arc(PX, PY, 6, 0, 6.3); ctx.fill();
     });
@@ -409,7 +449,7 @@ function frame() {
   for (let k = 0; k < 3; k++) {
     const rx = base * (1.8 + k * .65) + ce * 6;
     ctx.strokeStyle = rgba(col, (.03 + A * .35) + ce * .3 * A); ctx.lineWidth = 1 + ce; ctx.beginPath();
-    ctx.ellipse(c0x, c0y, rx, rx * (.34 + .14 * k), t * (.7 + k * .4) * MOTION * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
+    ctx.ellipse(c0x, c0y, rx, rx * (.34 + .14 * k), ph * (.9 + k * .5) * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
   }
   ctx.fillStyle = rgba(col, .03 + A * .87); ctx.beginPath(); ctx.arc(c0x, c0y, base * .8, 0, 6.3); ctx.fill();
   ctx.fillStyle = rgba([255, 255, 255], .03 + A * .92); ctx.beginPath(); ctx.arc(c0x, c0y, base * .46, 0, 6.3); ctx.fill();
@@ -442,7 +482,7 @@ function drawHud(t, now) {
       ctx.beginPath(); ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
     }
   }
-  const frac = S === "clock" ? sec / 60 : clamp(level, .02, 1) * .92, w = lerp(1.6, 3, hudAct);
+  const frac = S === "clock" || S === "calm" ? sec / 60 : clamp(level, .02, 1) * .92, w = lerp(1.6, 3, hudAct);
   ctx.strokeStyle = rgba(col, lerp(.55, .95, hudAct)); ctx.lineWidth = w; ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = lerp(6, 10, hudAct);
   ctx.beginPath(); ctx.arc(0, 0, R - 4, a0, a0 + frac * Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0;
   const ha = a0 + frac * Math.PI * 2;
@@ -477,11 +517,14 @@ function drawActive(el_s, t) {
   ctx.fillStyle = sh; ctx.fillRect(0, 372, W, H - 372);
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.letterSpacing = "6px";
   ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = 12; ctx.fillStyle = rgba(col, 1); ctx.font = `500 15px ${MONO}`;
-  const title = { listen:"OUVINDO", think:"PENSANDO", speak:"FALANDO", show:"INVI" }[S];
-  if (!hasNotice) ctx.fillText(title, CX, 48);
+  const title = { calm:"INVI", listen:"OUVINDO", think:"PENSANDO", speak:"FALANDO", show:"INVI" }[S];
+  if (!hasNotice) { if (S === "calm") ctx.globalAlpha = .7; ctx.fillText(title, CX, 48); ctx.globalAlpha = 1; }
   ctx.shadowBlur = 0; ctx.letterSpacing = "0px";
   const FONT = `400 14px 'IBM Plex Sans', system-ui, sans-serif`, TXT = "#d4ffe6";
-  if (S === "listen") {
+  if (S === "calm") {
+    ctx.fillStyle = rgba(col, .4 + .2 * Math.sin(t * 1.1)); ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px";
+    ctx.fillText("toque para falar", CX, 470); ctx.letterSpacing = "0px";
+  } else if (S === "listen") {
     const n = Math.min(cur.q.length, Math.floor(el_s * 11));
     para(cur.q.slice(0, n) + (Math.floor(t * 2) % 2 ? "▍" : ""), CX, 412, 330, 22, 3, TXT, FONT);
     ctx.fillStyle = rgba(col, .7); ctx.font = `400 11px ${MONO}`; ctx.fillText("toque de novo quando terminar", CX, 480);
