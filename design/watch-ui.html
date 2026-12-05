@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@200;300;400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout: o relógio à esquerda, painel de controle e registro de eventos à direita. Fundo escuro de propósito: é uma tela AMOLED. */
-:root { --bg:#04070b; --panel:#0b1118; --line:#1b2733; --ink:#e6f1f7; --muted:#8aa0b0; --cy:#46c8ff; --gold:#ffc45a;
+:root { --bg:#04070b; --panel:#0b1118; --line:#1b2733; --ink:#e6f1f7; --muted:#8aa0b0; --cy:#39ff8c; --gold:#ffc45a;
   --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace; --sans:"IBM Plex Sans",system-ui,"Segoe UI",sans-serif; color-scheme:dark; }
 * { box-sizing:border-box; }
 body { margin:0; background:radial-gradient(1200px 700px at 30% 0%, #0a1622 0%, var(--bg) 60%); color:var(--ink); font:16px/1.5 var(--sans); min-height:100vh; }
@@ -53,7 +53,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
 <header>
   <span class="kicker">LILYGO T-Watch Ultra · 410 × 502 AMOLED</span>
   <h1>Invi no Pulso — a interface</h1>
-  <p class="lede">O Invi é um núcleo vivo com ramos de rede neural e uma nuvem de partículas: o que você diz entra pelas pontas, o que ele responde sai do centro, e as regiões do conhecimento que ele consulta se acendem. Sem ninguém falando com ele, o relógio é só um relógio. Toque na tela abaixo para conversar.</p>
+  <p class="lede">O Invi é um núcleo vivo com ramos de rede neural e uma nuvem de partículas: o que você diz entra pelas pontas, o que ele responde sai do centro, e os ramos do conhecimento que ele consulta se acendem. Sem ninguém falando com ele, o relógio é só um relógio. Toque na tela abaixo para conversar.</p>
 </header>
 
 <div class="stage">
@@ -89,7 +89,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
         <tr><th>Tela</th><th>Quando</th></tr>
         <tr><td>Relógio</td><td>Session em Idle, tela em modo ambiente</td></tr>
         <tr><td>Ouvindo</td><td>Recording: as palavras da pergunta correm das pontas até o núcleo, que acende com o volume</td></tr>
-        <tr><td>Pensando</td><td>Waiting: pulsos saem do núcleo e acendem uma região do conhecimento por vez</td></tr>
+        <tr><td>Pensando</td><td>Waiting: pulsos saem do núcleo e percorrem os ramos do conhecimento consultado</td></tr>
         <tr><td>Falando</td><td>AUDIO_REPLY tocando: o núcleo pulsa com a voz e a resposta sai dele palavra por palavra</td></tr>
         <tr><td>Aviso</td><td>NOTICE: cartão por cima de qualquer tela, estrutura tingida, o relógio vibra</td></tr>
       </table>
@@ -107,9 +107,10 @@ const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 ctx.scale(2, 2);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const MOTION = reduce ? 0.3 : 1;
-const PAL = { clock:[70,200,255], listen:[60,222,255], think:[150,132,255], speak:[96,255,228], warn:[255,184,64], crit:[255,86,96], gold:[255,196,90] };
+const G = [57, 255, 140];
+const PAL = { clock:G, listen:G, think:G, speak:G, warn:[255,184,64], crit:[255,86,96], gold:G };
 /* regiões do conhecimento do Invi, cada uma com a sua cor */
-const REGS = [ { n:"PDA", c:[70,225,255] }, { n:"DOCS", c:[104,150,255] }, { n:"BANCOS", c:[150,255,110] }, { n:"TRATATIVAS", c:[255,196,70] }, { n:"PESSOAS", c:[255,110,190] } ];
+const REGS = [ { n:"PDA", c:[57,255,140] }, { n:"DOCS", c:[96,255,168] }, { n:"BANCOS", c:[38,224,112] }, { n:"TRATATIVAS", c:[140,255,190] }, { n:"PESSOAS", c:[70,240,150] } ];
 const WORDS = [["PDA","painel","alertas","jobs"], ["manual","docs","guia","versão"], ["tabelas","bancos","dados","SQL"], ["tratativa","ticket","prazo","SLA"], ["equipe","pessoas","cargo","turno"]];
 const rgba = (c, a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -166,12 +167,12 @@ segs.forEach(s => {
   const n = PCOUNT[s.depth], sg = 1.2 + (4 - s.depth) * 1.1;
   for (let k = 0; k < n; k++) { const f = rnd(); pBy[s.reg].push(lerp(s.a[0], s.b[0], f) + gauss() * sg, lerp(s.a[1], s.b[1], f) + gauss() * sg, lerp(s.a[2], s.b[2], f) + gauss() * sg); }
 });
-for (let i = 0; i < 700; i++) { const d = norm([gauss(), gauss(), gauss()]), r = 40 + rnd() * 140; pBy[(rnd() * 5) | 0].push(d[0] * r, d[1] * r, d[2] * r); }   // poeira
+for (let i = 0; i < 300; i++) { const d = norm([gauss(), gauss(), gauss()]), r = 40 + rnd() * 140; pBy[(rnd() * 5) | 0].push(d[0] * r, d[1] * r, d[2] * r); }   // poeira
 const gs = [], ge = []; let total = 0;
 const pos = new Float32Array(pBy.reduce((s, a) => s + a.length, 0));
 pBy.forEach((a, r) => { gs.push(total / 3); pos.set(a, total); total += a.length; ge.push(total / 3); });
 /* disco de partículas em órbita ao redor do núcleo (o halo da imagem de referência) */
-const HALO = 1800, hR = new Float32Array(HALO), hT = new Float32Array(HALO), hW = new Float32Array(HALO), hY = new Float32Array(HALO), hReg = new Uint8Array(HALO);
+const HALO = 1300, hR = new Float32Array(HALO), hT = new Float32Array(HALO), hW = new Float32Array(HALO), hY = new Float32Array(HALO), hReg = new Uint8Array(HALO);
 for (let i = 0; i < HALO; i++) { hR[i] = 28 + Math.pow(rnd(), 1.4) * 82; hT[i] = rnd() * 6.283; hW[i] = (.5 + 9 / hR[i]) * (rnd() < .5 ? 1 : 1); hY[i] = gauss() * 5; hReg[i] = rnd() < .6 ? 0 : 3; }
 const segP = new Float32Array(segs.length * 4);
 
@@ -356,7 +357,7 @@ function frame() {
 
   /* ---- fundo e brilho ---- */
   ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-  ncx = CX; ncy = lerp(CY, 178, netAct); sc = lerp(.86, .8, netAct); bf = 1 + level * .07 + coreE * .03;
+  ncx = CX; ncy = CY; sc = lerp(.86, .78, netAct); bf = 1 + level * .07 + coreE * .03;
   const ay = t * .26 * MOTION, ax = .3 + Math.sin(t * .31 * MOTION) * .09; cyR = Math.cos(ay); syR = Math.sin(ay); cxR = Math.cos(ax); sxR = Math.sin(ax);
   const g = ctx.createRadialGradient(ncx, ncy, 10, ncx, ncy, 200);
   g.addColorStop(0, rgba(col, (.05 + coreE * .2) * (.4 + netAct))); g.addColorStop(1, rgba(col, 0));
@@ -404,15 +405,15 @@ function frame() {
   /* o núcleo: halo, anéis inclinados e um centro quente que cresce com a voz */
   P(0, 0, 0); const c0x = PX, c0y = PY, ce = clamp(coreE, 0, 1.4), base = (9 + ce * 17 + Math.sin(t * 3) * 1.1) * lerp(1, 1.25, netAct);
   const hg = ctx.createRadialGradient(c0x, c0y, 0, c0x, c0y, base * 6);
-  hg.addColorStop(0, rgba(col, (.1 + A * .6) + ce * .25)); hg.addColorStop(.3, rgba(col, (.04 + A * .2))); hg.addColorStop(1, rgba(col, 0));
+  hg.addColorStop(0, rgba(col, (.02 + A * .6) + ce * .25 * A)); hg.addColorStop(.3, rgba(col, (.01 + A * .2))); hg.addColorStop(1, rgba(col, 0));
   ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(c0x, c0y, base * 6, 0, 6.3); ctx.fill();
   for (let k = 0; k < 3; k++) {
     const rx = base * (1.9 + k * .7) + ce * 8;
-    ctx.strokeStyle = rgba(col, (.12 + A * .3) + ce * .3); ctx.lineWidth = 1 + ce * 1.2; ctx.beginPath();
+    ctx.strokeStyle = rgba(col, (.03 + A * .3) + ce * .3 * A); ctx.lineWidth = 1 + ce * 1.2; ctx.beginPath();
     ctx.ellipse(c0x, c0y, rx, rx * (.32 + .15 * k), t * (.6 + k * .4) * MOTION * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
   }
-  ctx.fillStyle = rgba(col, .5 + A * .4); ctx.beginPath(); ctx.arc(c0x, c0y, base * .85, 0, 6.3); ctx.fill();
-  ctx.fillStyle = rgba([255, 255, 255], .6 + A * .35); ctx.beginPath(); ctx.arc(c0x, c0y, base * .5, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba(col, .03 + A * .87); ctx.beginPath(); ctx.arc(c0x, c0y, base * .85, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba([255, 255, 255], .03 + A * .92); ctx.beginPath(); ctx.arc(c0x, c0y, base * .5, 0, 6.3); ctx.fill();
   ctx.globalCompositeOperation = "source-over";
 
   /* palavras que correm entre as pontas e o núcleo */
@@ -426,21 +427,9 @@ function frame() {
   }
 
   drawHud(t, now);
-  if (S === "clock") drawClock(); else { drawChips(rc); drawActive(el_s, t); }
+  if (S === "clock") drawClock(); else drawActive(el_s, t);
   drawNotice(t, dt);
   requestAnimationFrame(frame);
-}
-
-/* etiquetas das regiões consultadas, como na visão geral do Hub */
-function drawChips(rc) {
-  const n = REGS.length, w = 64, gap = 6, x0 = (W - (n * w + (n - 1) * gap)) / 2, y = 74;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = `500 8.5px ${MONO}`;
-  REGS.forEach((r, i) => {
-    const e = clamp(regE[i], 0, 1), x = x0 + i * (w + gap), a = .28 + e * .72;
-    rrect(x, y - 9, w, 18, 4); ctx.fillStyle = "rgba(0,0,0,.82)"; ctx.fill(); ctx.fillStyle = rgba(rc[i], .06 + e * .22); ctx.fill();
-    ctx.strokeStyle = rgba(rc[i], a); ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = rgba(rc[i], clamp(a + .15, 0, 1)); ctx.fillText(r.n, x + w / 2, y + .5);
-  });
 }
 
 function drawHud(t, now) {
@@ -474,7 +463,7 @@ function drawClock() {
   /* A hora é a protagonista. Uma linha de data, um ponto de "Invi pronto" e a bateria bem discreta. */
   const d = new Date(), p = n => String(n).padStart(2, "0"), s = d.getSeconds() + d.getMilliseconds() / 1000;
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-  ctx.shadowColor = rgba(col, .7); ctx.shadowBlur = 22; ctx.fillStyle = "#f2fbff"; ctx.font = `200 104px ${MONO}`;
+  ctx.shadowColor = rgba(col, .7); ctx.shadowBlur = 22; ctx.fillStyle = "#8dffbd"; ctx.font = `200 104px ${MONO}`;
   const colon = Math.floor(s) % 2 === 0 ? ":" : " ";
   ctx.fillText(p(d.getHours()) + colon + p(d.getMinutes()), CX, CY + 22); ctx.shadowBlur = 0;
   ctx.letterSpacing = "5px"; ctx.fillStyle = rgba(col, .8); ctx.font = `400 13px ${MONO}`;
@@ -494,14 +483,14 @@ function drawActive(el_s, t) {
   const FONT = `400 14.5px 'IBM Plex Sans', system-ui, sans-serif`;
   if (S === "listen") {
     const n = Math.min(cur.q.length, Math.floor(el_s * 11));
-    para(cur.q.slice(0, n) + (Math.floor(t * 2) % 2 ? "▍" : ""), CX, 400, 330, 22, 3, "#d8f3ff", FONT);
+    para(cur.q.slice(0, n) + (Math.floor(t * 2) % 2 ? "▍" : ""), CX, 400, 330, 22, 3, "#d4ffe6", FONT);
     ctx.fillStyle = rgba(col, .7); ctx.font = `400 11px ${MONO}`; ctx.fillText("toque de novo quando terminar", CX, 478);
   } else if (S === "think") {
     const names = REGS.map(r => r.n), i = focusReg;
     ctx.fillStyle = rgba(col, .95); ctx.font = `500 13px ${MONO}`; ctx.fillText("consultando " + names[i].toLowerCase() + ".".repeat(1 + Math.floor(t * 3) % 3), CX, 410);
   } else {
     const full = S === "show", n = full ? cur.a.length : Math.floor(cur.a.length * clamp(el_s / speakDur, 0, 1));
-    para(cur.a.slice(0, n), CX, 376, 352, 18.5, 6, "#e9f8ff", FONT);
+    para(cur.a.slice(0, n), CX, 376, 352, 18.5, 6, "#d4ffe6", FONT);
     if (full) { ctx.font = "22px system-ui, 'Segoe UI Emoji', sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.fillText("👍", CX - 56, 484); ctx.fillText("👎", CX + 56, 484); }
   }
 }
