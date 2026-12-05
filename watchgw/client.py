@@ -21,18 +21,23 @@ class AccessDenied(Exception):
 
 
 class SimulatedWatch:
-    def __init__(self, host, port, device, credential, ssl_context=None, version=None):
+    def __init__(self, host, port, device, credential, ssl_context=None, version=None, ws_path=None):
         self.host, self.port, self.device, self.credential = host, port, device, credential
-        self.version = version
+        self.version, self.ws_path = version, ws_path   # ws_path="/watch": same protocol over WebSocket
         self.ssl_context = ssl_context
         self._reader = self._writer = None
         self._buffer = b""
         self.notices = []  # (severity, text) that arrived while we waited for something else
 
     async def connect(self):
-        self._reader, self._writer = await asyncio.open_connection(
-            self.host, self.port, ssl=self.ssl_context,
-            server_hostname=self.host if self.ssl_context else None)
+        if self.ws_path:
+            from watchgw import websocket
+            self._reader, self._writer = await websocket.client_connect(
+                self.host, self.port, self.ws_path, self.ssl_context)
+        else:
+            self._reader, self._writer = await asyncio.open_connection(
+                self.host, self.port, ssl=self.ssl_context,
+                server_hostname=self.host if self.ssl_context else None)
         await self._send(hello(self.device, self.credential, self.version))
 
     async def close(self):

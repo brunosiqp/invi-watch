@@ -8,6 +8,7 @@ served one at a time across all connections.
 import asyncio
 import logging
 
+from watchgw import websocket
 from watchgw.protocol import (Frame, FrameType, ProtocolError, decode, encode, notice,
                               parse_feedback, parse_hello_full, parse_update_result, update_offer)
 
@@ -27,15 +28,30 @@ class WatchServer:
         self.hello_timeout, self.idle_timeout = hello_timeout, idle_timeout
         self.max_utterance = max_utterance
         self._engine_lock = asyncio.Lock()
-        self._server = None
+        self._servers = []
 
     async def start(self, host="127.0.0.1", port=0, ssl_context=None):
-        self._server = await asyncio.start_server(self._connection, host, port, ssl=ssl_context)
-        return self._server.sockets[0].getsockname()[1]
+        server = await asyncio.start_server(self._connection, host, port, ssl=ssl_context)
+        self._servers.append(server)
+        return server.sockets[0].getsockname()[1]
+
+    async def start_ws(self, host="127.0.0.1", port=0, path=websocket.PATH):
+        """The same protocol over WebSocket (docs/CLOUDFLARE.md). Plain ws://: TLS is the proxy's job,
+        so keep it on loopback and let cloudflared (or another proxy) publish it as wss://."""
+        async def on_connect(reader, writer):
+            if not await websocket.handshake(reader, writer, path):
+                writer.close()
+                return
+            await self._connection(websocket.WsReader(reader, writer), websocket.WsWriter(writer))
+        server = await asyncio.start_server(on_connect, host, port)
+        self._servers.append(server)
+        return server.sockets[0].getsockname()[1]
 
     async def close(self):
-        self._server.close()
-        await self._server.wait_closed()
+        for server in self._servers:
+            server.close()
+        for server in self._servers:
+            await server.wait_closed()
 
     async def _read_frame(self, reader, buffer, timeout):
         while True:

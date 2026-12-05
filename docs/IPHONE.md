@@ -39,8 +39,13 @@ antes de você decidir.
   limitações do iOS para apps em segundo plano e conta de desenvolvedor Apple. Fica como plano B.
 - A bateria sofre mais no hotspot (iPhone e relógio). Medir no aparelho.
 
-## Próximos passos (depois da decisão)
+## Decisão: Cloudflare
 
-1. Adaptador `wss` no gateway (mesmo `Session`, mesmos frames) com testes.
-2. Cliente `wss` no relógio e certificado por CA pública no lugar do fixado.
+Escolhida a opção B. O adaptador `wss` do gateway **está pronto e testado** (`watchgw/websocket.py`);
+o passo a passo está em `docs/CLOUDFLARE.md`.
+
+## O que falta
+
+1. Cliente `wss` no relógio, com certificado por CA pública no lugar do fixado (só na bancada).
+2. Limite de tentativas de token no gateway e, se quiser, Cloudflare Access, antes de expor.
 3. `docs/INSTALL.md`: passo a passo de conectar o relógio no hotspot.
