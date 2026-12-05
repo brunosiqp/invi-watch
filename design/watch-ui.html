@@ -20,12 +20,12 @@ h1 { font:500 clamp(26px,4.5vw,38px)/1.1 var(--mono); letter-spacing:-.02em; mar
 .stage { display:grid; grid-template-columns:minmax(300px,440px) 1fr; gap:28px; align-items:start; }
 @media (max-width:820px){ .stage{ grid-template-columns:1fr; justify-items:center; } aside{ width:100%; } }
 .watchwrap { width:100%; max-width:440px; display:grid; gap:12px; justify-items:center; }
-.bezel { width:100%; max-width:410px; aspect-ratio:410/502; border-radius:64px; padding:10px; background:linear-gradient(145deg,#2a3642,#0c1218 55%,#2a3642); box-shadow:0 30px 80px #000c, inset 0 0 0 2px #3b4b5a55, 0 0 60px #46c8ff14; position:relative; }
+.bezel { width:100%; max-width:410px; aspect-ratio:410/502; border-radius:64px; padding:10px; background:linear-gradient(145deg,#2a3642,#0c1218 55%,#2a3642); box-shadow:0 30px 80px #000c, inset 0 0 0 2px #3b4b5a55, 0 0 60px #39ff8c14; position:relative; }
 .bezel canvas { width:100%; height:100%; display:block; border-radius:54px; background:#000; cursor:pointer; touch-action:manipulation; }
 .bezel:focus-within { outline:2px solid var(--cy); outline-offset:4px; }
-@keyframes buzz { 0%,100%{transform:translate(0)} 15%{transform:translate(-5px,2px) rotate(-.6deg)} 30%{transform:translate(5px,-2px) rotate(.6deg)} 45%{transform:translate(-4px,1px)} 60%{transform:translate(4px,-1px)} 80%{transform:translate(-2px,0)} }
-.bezel.buzz { animation:buzz .55s ease-in-out 2; }
-@media (prefers-reduced-motion:reduce){ .bezel.buzz{ animation:none; outline:3px solid var(--gold); } }
+@keyframes buzz { 0%,100%{transform:translate(0)} 15%{transform:translate(-3px,1px)} 30%{transform:translate(3px,-1px)} 45%{transform:translate(-2px,1px)} 60%{transform:translate(2px,-1px)} 80%{transform:translate(-1px,0)} }
+.bezel.buzz { animation:buzz .5s ease-in-out 2; }
+@media (prefers-reduced-motion:reduce){ .bezel.buzz{ animation:none; outline:2px solid var(--cy); } }
 .hint { font-size:13px; color:var(--muted); text-align:center; max-width:40ch; margin:0; }
 aside { display:grid; gap:16px; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; display:grid; gap:12px; }
@@ -34,12 +34,11 @@ aside { display:grid; gap:16px; }
 button { font:500 13px var(--mono); color:var(--ink); background:#101a24; border:1px solid #284055; border-radius:8px; padding:8px 12px; cursor:pointer; min-height:40px; }
 button:hover { border-color:var(--cy); }
 button:focus-visible { outline:2px solid var(--cy); outline-offset:2px; }
-button[aria-pressed="true"] { background:#0f3a52; border-color:var(--cy); }
-button.warn { border-color:#7a5a1c; } button.crit { border-color:#7a2a30; }
+button[aria-pressed="true"] { background:#0f4a2c; border-color:var(--cy); }
 label.opt { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--muted); min-height:32px; }
 .state { font:500 14px var(--mono); }
 .state b { color:var(--cy); font-weight:500; }
-pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6em; white-space:pre-wrap; }
+pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6em; white-space:pre-wrap; }
 .note { font-size:13px; color:var(--muted); margin:0; }
 .note b { color:var(--gold); font-weight:500; }
 .mapt { width:100%; border-collapse:collapse; font-size:13px; }
@@ -53,7 +52,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
 <header>
   <span class="kicker">LILYGO T-Watch Ultra · 410 × 502 AMOLED</span>
   <h1>Invi no Pulso — a interface</h1>
-  <p class="lede">O Invi é um núcleo vivo com ramos de rede neural e uma nuvem de partículas: o que você diz entra pelas pontas, o que ele responde sai do centro, e os ramos do conhecimento que ele consulta se acendem. Sem ninguém falando com ele, o relógio é só um relógio. Toque na tela abaixo para conversar.</p>
+  <p class="lede">O Invi é um núcleo de IA: camadas de malha que giram em sentidos opostos, ligadas por links que levam os sinais do centro à borda e da borda ao centro, com anéis em órbita. O que você diz entra pela borda, o que ele responde sai do núcleo. Sem ninguém falando com ele, o relógio é só um relógio. Toque na tela abaixo para conversar.</p>
 </header>
 
 <div class="stage">
@@ -70,7 +69,7 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
         <button data-s="clock">Relógio</button><button data-s="listen">Ouvindo</button><button data-s="think">Pensando</button><button data-s="speak">Falando</button>
       </div>
       <div class="row" role="group" aria-label="Simular um aviso do monitoramento">
-        <button data-n="0">Aviso: info</button><button data-n="1" class="warn">Aviso: atenção</button><button data-n="2" class="crit">Aviso: crítico</button>
+        <button data-n="0">Aviso: info</button><button data-n="1">Aviso: atenção</button><button data-n="2">Aviso: crítico</button>
       </div>
       <div class="row">
         <button id="demo" aria-pressed="false">Demonstração automática</button>
@@ -88,12 +87,12 @@ pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#9fd6ee; min-height:9.6
       <table class="mapt">
         <tr><th>Tela</th><th>Quando</th></tr>
         <tr><td>Relógio</td><td>Session em Idle, tela em modo ambiente</td></tr>
-        <tr><td>Ouvindo</td><td>Recording: as palavras da pergunta correm das pontas até o núcleo, que acende com o volume</td></tr>
-        <tr><td>Pensando</td><td>Waiting: pulsos saem do núcleo e percorrem os ramos do conhecimento consultado</td></tr>
+        <tr><td>Ouvindo</td><td>Recording: as palavras da pergunta correm da borda até o núcleo, que acende com o volume</td></tr>
+        <tr><td>Pensando</td><td>Waiting: pulsos saem do núcleo e atravessam as camadas, uma a uma</td></tr>
         <tr><td>Falando</td><td>AUDIO_REPLY tocando: o núcleo pulsa com a voz e a resposta sai dele palavra por palavra</td></tr>
-        <tr><td>Aviso</td><td>NOTICE: cartão por cima de qualquer tela, estrutura tingida, o relógio vibra</td></tr>
+        <tr><td>Aviso</td><td>NOTICE: texto de terminal em verde, digitado no topo; o relógio vibra</td></tr>
       </table>
-      <p class="note"><b>Referência de design.</b> Isto roda no navegador, com cerca de 12 mil partículas. No relógio real a interface será desenhada com a biblioteca gráfica do fabricante e com bem menos partículas; fluidez e bateria só se confirmam no aparelho. O plano é ter um modo econômico se a bateria pedir.</p>
+      <p class="note"><b>Referência de design.</b> Isto roda no navegador. No relógio real a interface será desenhada com a biblioteca gráfica do fabricante, com menos partículas; fluidez e bateria só se confirmam no aparelho. O plano é ter um modo econômico se a bateria pedir.</p>
     </div>
   </aside>
 </div>
@@ -108,10 +107,10 @@ ctx.scale(2, 2);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const MOTION = reduce ? 0.3 : 1;
 const G = [57, 255, 140];
-const PAL = { clock:G, listen:G, think:G, speak:G, warn:[255,184,64], crit:[255,86,96], gold:G };
-/* regiões do conhecimento do Invi, cada uma com a sua cor */
-const REGS = [ { n:"PDA", c:[57,255,140] }, { n:"DOCS", c:[96,255,168] }, { n:"BANCOS", c:[38,224,112] }, { n:"TRATATIVAS", c:[140,255,190] }, { n:"PESSOAS", c:[70,240,150] } ];
+const PAL = { clock: G, listen: G, think: G, speak: G, gold: G };
+const SHC = [[170, 255, 210], [57, 255, 140], [40, 225, 115]];     // tons de verde das três camadas, de dentro para fora
 const WORDS = [["PDA","painel","alertas","jobs"], ["manual","docs","guia","versão"], ["tabelas","bancos","dados","SQL"], ["tratativa","ticket","prazo","SLA"], ["equipe","pessoas","cargo","turno"]];
+const KN = ["pda", "docs", "bancos", "tratativas", "pessoas"];
 const rgba = (c, a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -123,65 +122,62 @@ const QA = [
   { q:"Como o Invi aprende?", a:"Você me ensina por voz e eu anoto. Nada vira conhecimento sem uma pessoa revisar antes, na fila Pra aprender." }
 ];
 const NOTICES = [
-  [0, "Backup noturno concluído sem erros."],
-  [1, "Fila de e-mails acima do normal: 480 itens pendentes."],
-  [2, "Servidor de XML sem resposta há 3 minutos."]
+  [0, "backup_noturno: concluido sem erros"],
+  [1, "fila_emails acima do normal: 480 itens pendentes"],
+  [2, "servidor_xml sem resposta ha 3 minutos"]
 ];
 
-/* ---------- a estrutura: núcleo + ramos fractais + nuvem de partículas ---------- */
+/* ---------- o núcleo: três malhas geodésicas concêntricas, links radiais e anéis em órbita ---------- */
 function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const rnd = mulberry(11), gauss = () => rnd() + rnd() + rnd() + rnd() - 2;
 const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-const perturb = (d, k) => norm([d[0] + gauss() * k, d[1] + gauss() * k, d[2] + gauss() * k]);
-const segs = [], tips = [], termSegs = [], termByReg = REGS.map(() => []);
-const PCOUNT = [34, 22, 13, 7, 2];     // partículas por segmento, por profundidade (0 a 4)
-function grow(p, dir, len, depth, reg, parent) {
-  const q = [p[0] + dir[0] * len, p[1] + dir[1] * len, p[2] + dir[2] * len], id = segs.length;
-  segs.push({ a: p, b: q, reg, depth, parent });
-  if (depth < 3) {
-    const kids = 2 + (rnd() < .5 ? 1 : 0);
-    for (let k = 0; k < kids; k++) grow(q, perturb(dir, .62 + rnd() * .3), len * .64, depth + 1, reg, id);
-  } else {
-    tips.push({ p: q, reg }); termSegs.push(id); termByReg[reg].push(id);
-    for (let j = 0; j < 6; j++) {
-      const nd = perturb(dir, 1.0), tid = segs.length, e = [q[0] + nd[0] * len * .6, q[1] + nd[1] * len * .6, q[2] + nd[2] * len * .6];
-      segs.push({ a: q, b: e, reg, depth: 4, parent: id }); termSegs.push(tid); termByReg[reg].push(tid);
-    }
+function icosphere(sub) {
+  const t = (1 + Math.sqrt(5)) / 2;
+  const v = [[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(norm);
+  let f = [[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  for (let s = 0; s < sub; s++) {
+    const cache = new Map(), mid = (a, b) => { const k = a < b ? a + "_" + b : b + "_" + a; if (cache.has(k)) return cache.get(k); v.push(norm([(v[a][0] + v[b][0]) / 2, (v[a][1] + v[b][1]) / 2, (v[a][2] + v[b][2]) / 2])); cache.set(k, v.length - 1); return v.length - 1; };
+    const nf = []; for (const [a, b, c] of f) { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); nf.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]); }
+    f = nf;
   }
+  const es = new Set(); f.forEach(([a, b, c]) => [[a, b], [b, c], [c, a]].forEach(([x, y]) => es.add(x < y ? x + "_" + y : y + "_" + x)));
+  return { v, e: [...es].map(k => k.split("_").map(Number)) };
 }
-const MAIN = 12;
-for (let i = 0; i < MAIN; i++) {
-  const y = 1 - 2 * (i + .5) / MAIN, r = Math.sqrt(1 - y * y), th = i * 2.399963;
-  const dir = norm([Math.cos(th) * r, y * .9, Math.sin(th) * r]);
-  const reg = Math.floor(((Math.atan2(dir[2], dir[0]) + Math.PI) / (2 * Math.PI)) * REGS.length) % REGS.length;
-  grow([0, 0, 0], dir, 66 + rnd() * 22, 0, reg, -1);
-}
-const pathCache = new Map();
-function pathOf(id) { let p = pathCache.get(id); if (!p) { p = []; for (let s = id; s >= 0; s = segs[s].parent) p.push(s); p.reverse(); pathCache.set(id, p); } return p; }
-/* segmentos agrupados por região e espessura, para desenhar poucos traços por quadro */
-const lineGroups = REGS.map(() => [[], [], []]);
-segs.forEach((s, i) => lineGroups[s.reg][s.depth <= 1 ? 0 : s.depth <= 3 ? 1 : 2].push(i));
-/* partículas, já ordenadas por região */
-const pBy = REGS.map(() => []);
-segs.forEach(s => {
-  const n = PCOUNT[s.depth], sg = 1.2 + (4 - s.depth) * 1.1;
-  for (let k = 0; k < n; k++) { const f = rnd(); pBy[s.reg].push(lerp(s.a[0], s.b[0], f) + gauss() * sg, lerp(s.a[1], s.b[1], f) + gauss() * sg, lerp(s.a[2], s.b[2], f) + gauss() * sg); }
+const RAD = [34, 74, 118];
+const nodes = [{ s: 0, u: [0, 0, 0] }], shellEdges = [[], [], []], off = [];
+[0, 1, 2].forEach(k => {
+  const ico = icosphere(k), base = nodes.length; off.push(base);
+  ico.v.forEach(u => nodes.push({ s: k + 1, u }));
+  ico.e.forEach(([a, b]) => shellEdges[k].push([base + a, base + b]));
 });
-for (let i = 0; i < 300; i++) { const d = norm([gauss(), gauss(), gauss()]), r = 40 + rnd() * 140; pBy[(rnd() * 5) | 0].push(d[0] * r, d[1] * r, d[2] * r); }   // poeira
-const gs = [], ge = []; let total = 0;
-const pos = new Float32Array(pBy.reduce((s, a) => s + a.length, 0));
-pBy.forEach((a, r) => { gs.push(total / 3); pos.set(a, total); total += a.length; ge.push(total / 3); });
-/* disco de partículas em órbita ao redor do núcleo (o halo da imagem de referência) */
-const HALO = 1300, hR = new Float32Array(HALO), hT = new Float32Array(HALO), hW = new Float32Array(HALO), hY = new Float32Array(HALO), hReg = new Uint8Array(HALO);
-for (let i = 0; i < HALO; i++) { hR[i] = 28 + Math.pow(rnd(), 1.4) * 82; hT[i] = rnd() * 6.283; hW[i] = (.5 + 9 / hR[i]) * (rnd() < .5 ? 1 : 1); hY[i] = gauss() * 5; hReg[i] = rnd() < .6 ? 0 : 3; }
-const segP = new Float32Array(segs.length * 4);
+const N = nodes.length, up = new Int16Array(N), up2 = new Int16Array(N).fill(-1);
+nodes.forEach((n, i) => {
+  if (!i) return;
+  if (n.s === 1) { up[i] = 0; return; }
+  const cand = []; nodes.forEach((m, j) => { if (m.s === n.s - 1) cand.push([j, m.u[0] * n.u[0] + m.u[1] * n.u[1] + m.u[2] * n.u[2]]); });
+  cand.sort((p, q) => q[1] - p[1]); up[i] = cand[0][0]; if (n.s === 3) up2[i] = cand[1][0];
+});
+const links = [[], [], []];     // links radiais por camada de destino (1, 2, 3)
+nodes.forEach((n, i) => { if (!i) return; links[n.s - 1].push([i, up[i]]); if (up2[i] >= 0) links[2].push([i, up2[i]]); });
+const outerIds = nodes.map((n, i) => n.s === 3 ? i : -1).filter(i => i >= 0);
+/* partículas sobre cada camada */
+const PN = [260, 520, 900], pPos = PN.map(n => { const a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const u = norm([gauss(), gauss(), gauss()]), r = 1 + gauss() * .035; a[i * 3] = u[0] * r; a[i * 3 + 1] = u[1] * r; a[i * 3 + 2] = u[2] * r; } return a; });
+/* anéis orbitais, inclinados */
+const RINGS = [ { R: 130, tilt: [1.25, .3, 0], w: .45, n: 260 }, { R: 148, tilt: [.35, -.5, .9], w: -.32, n: 300 }, { R: 94, tilt: [-.95, .2, .45], w: .7, n: 180 } ];
+function rotMat(ax, ay, az) {
+  const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay), cz = Math.cos(az), sz = Math.sin(az);
+  return [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, -sy, cy * sx, cy * cx];
+}
+RINGS.forEach(r => { r.M = rotMat(r.tilt[0], r.tilt[1], r.tilt[2]); });
+const SX = new Float32Array(N), SY = new Float32Array(N);
 
 /* ---------- estado ---------- */
-let S = "clock", S0 = 0, level = 0, hasNotice = null, noticeY = -120;
+let S = "clock", S0 = 0, level = 0, hasNotice = null;
 let cur = QA[0], speakDur = 5, token = 0, touchResolve = null, demoOn = false;
-let col = PAL.clock.slice(), netA = .1, netAct = 0, hudAct = 0, nb = 0, coreE = 0;
-const regE = new Float32Array(REGS.length);
-let pulses = [], words = [], tickAcc = 0, wordIdx = 0, lastWordAt = -1, focusReg = 0;
+const col = G.slice();
+let netA = .1, netAct = 0, hudAct = 0, coreE = 0;
+const shellE = new Float32Array(4);
+let pulses = [], words = [], tickAcc = 0, wordIdx = 0, lastWordAt = -1, focus = 0;
 const mic = { on:false, level:0, analyser:null, buf:null, stream:null };
 const fwMap = { clock:"Idle", listen:"Recording", think:"Waiting", speak:"Waiting (AUDIO_REPLY chegando)", show:"Showing" };
 const uiMap = { clock:"Relógio", listen:"Ouvindo", think:"Pensando", speak:"Falando", show:"Resposta na tela" };
@@ -195,7 +191,7 @@ function ev(msg) {
 }
 function setState(s) {
   S = s; S0 = performance.now() / 1000; wordIdx = 0; lastWordAt = -1;
-  if (s === "think") focusReg = (Math.random() * REGS.length) | 0;
+  if (s === "think") focus = (Math.random() * KN.length) | 0;
   el("uiState").textContent = uiMap[s]; el("fwState").textContent = fwMap[s];
   cv.setAttribute("aria-label", s === "clock" ? "Relógio com a hora atual. Toque para falar com o Invi." : "Invi: " + uiMap[s].toLowerCase());
 }
@@ -233,7 +229,8 @@ function force(s) {
 }
 function stopSpeech() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 function showNotice(sev, text) {
-  hasNotice = { sev, text, until: performance.now() / 1000 + (sev === 2 ? 9 : 6) };
+  const t = performance.now() / 1000;
+  hasNotice = { sev, text, t0: t, until: t + 3 + text.length * (sev === 2 ? .028 : .04) + (sev === 2 ? 5 : 3) };
   ev("← NOTICE sev=" + sev);
   if (!reduce) { const b = el("bezel"); b.classList.remove("buzz"); void b.offsetWidth; if (sev > 0) b.classList.add("buzz"); }
   else if (sev > 0) { const b = el("bezel"); b.classList.add("buzz"); setTimeout(() => b.classList.remove("buzz"), 1500); }
@@ -279,12 +276,14 @@ function voiceEnv(t, g) {
   const w = Math.abs(Math.sin(t * 9.2)) * (.6 + .4 * Math.sin(t * 2.7 + 1)), gate = ((t * .6) % 1) < .86 ? 1 : .1;
   return clamp(w * gate * g * 1.15, 0, 1);
 }
-function spawnPulse(dir, reg) {
-  if (pulses.length > 110) return;
-  const pool = reg == null ? termSegs : termByReg[reg], path = pathOf(pool[(Math.random() * pool.length) | 0]);
-  pulses.push({ path, t: dir > 0 ? 0 : path.length, dir, sp: (2.4 + Math.random() * 2.4) * (MOTION > .5 ? 1 : .5) });
+/* um pulso é um caminho de nós: da borda ao núcleo (ouvindo) ou do núcleo à borda (pensando e falando) */
+function spawnPulse(dir) {
+  if (pulses.length > 90) return;
+  const path = []; for (let i = outerIds[(Math.random() * outerIds.length) | 0]; ; i = up[i]) { path.push(i); if (!i) break; }
+  if (dir > 0) path.reverse();
+  pulses.push({ path, t: 0, sp: (2.3 + Math.random() * 2.2) * (MOTION > .5 ? 1 : .5), dir });
 }
-function spawnWord(txt, dir, reg) { words.push({ txt, ang: Math.random() * 6.283, t: 0, dur: dir < 0 ? 1.9 : 2.3, dir, reg, wob: Math.random() * 6 }); if (words.length > 40) words.shift(); }
+function spawnWord(txt, dir) { words.push({ txt, ang: Math.random() * 6.283, t: 0, dur: dir < 0 ? 1.9 : 2.3, dir, tone: (Math.random() * 3) | 0, wob: Math.random() * 6 }); if (words.length > 36) words.shift(); }
 function wrap(text, w, font) {
   ctx.font = font; const ws = text.split(" "), lines = []; let line = "";
   for (const wd of ws) { const t = line ? line + " " + wd : wd; if (ctx.measureText(t).width > w && line) { lines.push(line); line = wd; } else line = t; }
@@ -294,14 +293,13 @@ function para(text, x, y, w, lh, maxLines, color, font) {
   const lines = wrap(text, w, font).slice(0, maxLines); ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   lines.forEach((l, i) => ctx.fillText(l, x, y + i * lh)); return lines.length;
 }
-function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
-let PX = 0, PY = 0, PP = 1, PZ = 0, ncx = CX, ncy = CY, sc = 1, bf = 1, cyR = 1, syR = 0, cxR = 1, sxR = 0;
-function P(x, y, z) {
-  x *= bf; y *= bf; z *= bf;
+let PX = 0, PY = 0, PP = 1, cyR = 1, syR = 0, cxR = 1, sxR = 0, RX = 0, RY = 0, RZ = 0;
+function P(x, y, z) {   // câmera (balanço lento + inclinação) e perspectiva
   const x1 = x * cyR + z * syR, z1 = -x * syR + z * cyR, y1 = y * cxR - z1 * sxR, z2 = y * sxR + z1 * cxR, p = 380 / (380 + z2);
-  PX = ncx + x1 * p * sc; PY = ncy + y1 * p * sc; PP = p; PZ = z2;
+  PX = CX + x1 * p; PY = CY + y1 * p; PP = p;
 }
+function rot(M, x, y, z) { RX = M[0] * x + M[1] * y + M[2] * z; RY = M[3] * x + M[4] * y + M[5] * z; RZ = M[6] * x + M[7] * y + M[8] * z; }
 
 let last = performance.now() / 1000;
 function frame() {
@@ -317,118 +315,119 @@ function frame() {
   else if (S === "think") target = .3 + .12 * Math.sin(t * 6);
   level += (target - level) * Math.min(1, dt * 14);
 
-  /* cor de interface, tinta de aviso e fatores suaves */
-  let tc = S === "listen" ? PAL.listen : S === "think" ? PAL.think : S === "speak" ? PAL.speak : PAL.clock, tint = null;
-  if (hasNotice && hasNotice.sev > 0) { tint = hasNotice.sev === 2 ? PAL.crit : PAL.warn; tc = tint; }
-  for (let i = 0; i < 3; i++) col[i] = lerp(col[i], tc[i], Math.min(1, dt * 5));
-  nb = lerp(nb, tint ? .6 : 0, Math.min(1, dt * 4));
   netAct = lerp(netAct, active ? 1 : 0, Math.min(1, dt * 4));
   netA = lerp(netA, active ? (S === "show" ? .6 : 1) : .1, Math.min(1, dt * 4));
   hudAct = lerp(hudAct, active ? 1 : 0, Math.min(1, dt * 5));
-  const A = clamp((netA - .1) / .9, 0, 1), tintC = tint || PAL.warn;
-  const rc = REGS.map(r => [lerp(r.c[0], tintC[0], nb), lerp(r.c[1], tintC[1], nb), lerp(r.c[2], tintC[2], nb)]);
+  const A = clamp((netA - .1) / .9, 0, 1);
 
-  /* energia do núcleo e das regiões */
   const coreTarget = S === "clock" ? .2 + .12 * Math.sin(t * 1.3) : S === "think" ? .55 + .2 * Math.sin(t * 7) : level;
   coreE = Math.min(1.4, coreE + (coreTarget - coreE) * Math.min(1, dt * 9));
-  for (let r = 0; r < regE.length; r++) regE[r] *= Math.exp(-dt * 1.6);
-  if (S === "think") { const f = Math.floor(el_s / .75) % REGS.length; focusReg = (f + (token % 5)) % REGS.length; regE[focusReg] = Math.min(1, regE[focusReg] + dt * 3); }
+  for (let k = 0; k < 4; k++) shellE[k] *= Math.exp(-dt * 1.8);
 
-  /* pulsos, palavras */
-  const dir = S === "listen" ? -1 : 1;
+  /* pulsos e palavras */
   if (A > .05 && S !== "show") {
-    const rate = (S === "listen" ? 5 + level * 42 : S === "speak" ? 7 + level * 52 : 20) * (MOTION > .5 ? 1 : .5);
-    tickAcc += rate * dt; while (tickAcc >= 1) { tickAcc -= 1; spawnPulse(dir, S === "think" ? focusReg : null); }
-    const wordEvery = S === "listen" ? .3 : S === "speak" ? speakDur / Math.max(1, cur.a.split(" ").length) : .35;
+    const dir = S === "listen" ? -1 : 1, rate = (S === "listen" ? 5 + level * 42 : S === "speak" ? 7 + level * 50 : 18) * (MOTION > .5 ? 1 : .5);
+    tickAcc += rate * dt; while (tickAcc >= 1) { tickAcc -= 1; spawnPulse(dir); }
+    const wordEvery = S === "listen" ? .3 : S === "speak" ? speakDur / Math.max(1, cur.a.split(" ").length) : .4;
     if (el_s - lastWordAt > wordEvery) {
       lastWordAt = el_s;
-      if (S === "listen") { const ws = cur.q.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++], -1, (Math.random() * 5) | 0); }
-      else if (S === "speak") { const ws = cur.a.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++].replace(/[.,]/g, ""), 1, (Math.random() * 5) | 0); }
-      else if (S === "think") { const pool = WORDS[focusReg]; spawnWord(pool[(Math.random() * pool.length) | 0], 1, focusReg); }
+      if (S === "listen") { const ws = cur.q.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++], -1); }
+      else if (S === "speak") { const ws = cur.a.split(" "); if (wordIdx < ws.length) spawnWord(ws[wordIdx++].replace(/[.,]/g, ""), 1); }
+      else if (S === "think") { focus = Math.floor(el_s / .9) % KN.length; const pool = WORDS[focus]; spawnWord(pool[(Math.random() * pool.length) | 0], 1); }
     }
   }
   pulses = pulses.filter(p => {
-    p.t += p.dir * p.sp * dt * (1 + level);
-    if (p.dir > 0 && p.t >= p.path.length) { regE[segs[p.path[p.path.length - 1]].reg] = Math.min(1, regE[segs[p.path[p.path.length - 1]].reg] + .35); return false; }
-    if (p.dir < 0 && p.t <= 0) { coreE = Math.min(1.4, coreE + .16); regE[segs[p.path[p.path.length - 1]].reg] = Math.min(1, regE[segs[p.path[p.path.length - 1]].reg] + .25); return false; }
+    p.t += p.sp * dt * (1 + level);
+    const seg = Math.min(p.path.length - 1, Math.floor(p.t)); shellE[nodes[p.path[seg]].s] = Math.min(1, shellE[nodes[p.path[seg]].s] + dt * 2.6);
+    if (p.t >= p.path.length - 1) { if (p.dir < 0) coreE = Math.min(1.4, coreE + .16); return false; }
     return true;
   });
   words = words.filter(w => { w.t += dt; if (w.t >= w.dur) { if (w.dir < 0) coreE = Math.min(1.4, coreE + .12); return false; } return true; });
 
-  /* ---- fundo e brilho ---- */
+  /* ---- fundo ---- */
   ctx.clearRect(0, 0, W, H); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-  ncx = CX; ncy = CY; sc = lerp(.86, .78, netAct); bf = 1 + level * .07 + coreE * .03;
-  const ay = t * .26 * MOTION, ax = .3 + Math.sin(t * .31 * MOTION) * .09; cyR = Math.cos(ay); syR = Math.sin(ay); cxR = Math.cos(ax); sxR = Math.sin(ax);
-  const g = ctx.createRadialGradient(ncx, ncy, 10, ncx, ncy, 200);
-  g.addColorStop(0, rgba(col, (.05 + coreE * .2) * (.4 + netAct))); g.addColorStop(1, rgba(col, 0));
+  const ay = Math.sin(t * .23 * MOTION) * .5, ax = .34; cyR = Math.cos(ay); syR = Math.sin(ay); cxR = Math.cos(ax); sxR = Math.sin(ax);
+  const g = ctx.createRadialGradient(CX, CY, 8, CX, CY, 190);
+  g.addColorStop(0, rgba(col, (.04 + coreE * .22) * (.3 + netAct))); g.addColorStop(1, rgba(col, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   ctx.globalCompositeOperation = "lighter";
   if (A > .01) {
-    /* ramos */
-    for (let i = 0; i < segs.length; i++) { const s = segs[i]; P(s.a[0], s.a[1], s.a[2]); segP[i * 4] = PX; segP[i * 4 + 1] = PY; P(s.b[0], s.b[1], s.b[2]); segP[i * 4 + 2] = PX; segP[i * 4 + 3] = PY; }
-    const LW = [1.7, 1.0, .65], LA = [1.1, .9, .7];
+    const sp = (1 + level * 1.5) * MOTION;
+    const Ms = [rotMat(t * .62 * sp, t * .48 * sp, t * .1 * sp), rotMat(-t * .36 * sp, t * .3 * sp, -t * .18 * sp), rotMat(t * .2 * sp, -t * .26 * sp, t * .08 * sp)];
+    const br = [1 + level * .06 + shellE[1] * .05, 1 + level * .1 + shellE[2] * .06, 1 + level * .15 + shellE[3] * .07];
+    P(0, 0, 0); SX[0] = PX; SY[0] = PY;
+    for (let i = 1; i < N; i++) {
+      const n = nodes[i], k = n.s - 1, r = RAD[k] * br[k]; rot(Ms[k], n.u[0] * r, n.u[1] * r, n.u[2] * r); P(RX, RY, RZ); SX[i] = PX; SY[i] = PY;
+    }
+    /* malha de cada camada */
     ctx.lineCap = "round";
-    for (let r = 0; r < REGS.length; r++) for (let k = 0; k < 3; k++) {
-      ctx.lineWidth = LW[k]; ctx.strokeStyle = rgba(rc[r], clamp((.13 + regE[r] * .6 + level * .12) * LA[k], 0, 1) * A); ctx.beginPath();
-      const list = lineGroups[r][k];
-      for (let j = 0; j < list.length; j++) { const o = list[j] * 4; ctx.moveTo(segP[o], segP[o + 1]); ctx.lineTo(segP[o + 2], segP[o + 3]); }
+    for (let k = 0; k < 3; k++) {
+      ctx.lineWidth = k === 2 ? .8 : 1; ctx.strokeStyle = rgba(SHC[k], clamp(.07 + shellE[k + 1] * .5 + level * .1, 0, 1) * A); ctx.beginPath();
+      shellEdges[k].forEach(([a, b]) => { ctx.moveTo(SX[a], SY[a]); ctx.lineTo(SX[b], SY[b]); }); ctx.stroke();
+      ctx.lineWidth = .7; ctx.strokeStyle = rgba(SHC[k], clamp(.045 + (shellE[k + 1] + shellE[k]) * .3 + level * .08, 0, 1) * A); ctx.beginPath();
+      links[k].forEach(([a, b]) => { ctx.moveTo(SX[a], SY[a]); ctx.lineTo(SX[b], SY[b]); }); ctx.stroke();
+    }
+    /* partículas de cada camada */
+    for (let k = 0; k < 3; k++) {
+      const pa = pPos[k], n = PN[k], r = RAD[k] * br[k], M = Ms[k];
+      ctx.fillStyle = rgba(SHC[k], clamp(.32 + shellE[k + 1] * .5 + level * .15, 0, 1) * A);
+      for (let i = 0; i < n; i++) { rot(M, pa[i * 3] * r, pa[i * 3 + 1] * r, pa[i * 3 + 2] * r); P(RX, RY, RZ); const s = PP > 1.04 ? 1.6 : 1.0; ctx.fillRect(PX, PY, s, s); }
+    }
+    /* anéis em órbita, com um satélite cada */
+    RINGS.forEach((rg, ri) => {
+      ctx.strokeStyle = rgba(G, (.16 + level * .2) * A); ctx.lineWidth = .8; ctx.beginPath();
+      for (let j = 0; j <= 96; j++) { const a = j / 96 * 6.2832; rot(rg.M, Math.cos(a) * rg.R, 0, Math.sin(a) * rg.R); P(RX, RY, RZ); j ? ctx.lineTo(PX, PY) : ctx.moveTo(PX, PY); }
       ctx.stroke();
+      ctx.fillStyle = rgba(G, .55 * A);
+      for (let j = 0; j < rg.n; j++) { const a = j / rg.n * 6.2832 + t * rg.w * MOTION * (1 + level); rot(rg.M, Math.cos(a) * rg.R, 0, Math.sin(a) * rg.R); P(RX, RY, RZ); ctx.fillRect(PX, PY, PP > 1.04 ? 1.5 : 1, PP > 1.04 ? 1.5 : 1); }
+      const sa = t * rg.w * 3 * MOTION; rot(rg.M, Math.cos(sa) * rg.R, 0, Math.sin(sa) * rg.R); P(RX, RY, RZ);
+      ctx.fillStyle = rgba([255, 255, 255], .9 * A); ctx.beginPath(); ctx.arc(PX, PY, 2, 0, 6.3); ctx.fill();
+      ctx.fillStyle = rgba(G, .3 * A); ctx.beginPath(); ctx.arc(PX, PY, 6, 0, 6.3); ctx.fill();
+    });
+    /* nós */
+    for (let i = 1; i < N; i++) {
+      const k = nodes[i].s, e = shellE[k], r = .9 + e * 1.8 + level * .6 * (k / 3);
+      ctx.fillStyle = rgba(SHC[k - 1], clamp(.42 + e * .55, 0, 1) * A); ctx.beginPath(); ctx.arc(SX[i], SY[i], r, 0, 6.3); ctx.fill();
+      if (e > .5) { ctx.fillStyle = rgba(SHC[k - 1], e * .25 * A); ctx.beginPath(); ctx.arc(SX[i], SY[i], r * 3, 0, 6.3); ctx.fill(); }
     }
-    /* nuvem de partículas, por região */
-    for (let r = 0; r < REGS.length; r++) {
-      ctx.fillStyle = rgba(rc[r], clamp(.42 + regE[r] * .5 + level * .15, 0, 1) * A);
-      for (let i = gs[r]; i < ge[r]; i++) { P(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); const s = PP > 1.04 ? 1.7 : 1.05; ctx.fillRect(PX, PY, s, s); }
-    }
-    /* disco em órbita */
-    const cT = Math.cos(.45), sT = Math.sin(.45);
-    for (let r = 0; r < 2; r++) {
-      const rr = r === 0 ? 0 : 3; ctx.fillStyle = rgba(rc[rr], clamp(.35 + coreE * .5, 0, 1) * A);
-      for (let i = 0; i < HALO; i++) {
-        if ((hReg[i] === 0) !== (r === 0)) continue;
-        const th = hT[i] + t * hW[i] * MOTION * (1 + level * 1.5), x = Math.cos(th) * hR[i], z0 = Math.sin(th) * hR[i], y = hY[i] * cT - z0 * sT, z = hY[i] * sT + z0 * cT;
-        P(x, y, z); ctx.fillRect(PX, PY, 1.2, 1.2);
-      }
-    }
-    /* pontas acesas */
-    tips.forEach(tp => { const e = regE[tp.reg]; if (e < .12) return; P(tp.p[0], tp.p[1], tp.p[2]); ctx.fillStyle = rgba(rc[tp.reg], e * .28 * A); ctx.beginPath(); ctx.arc(PX, PY, 2 + e * 3, 0, 6.3); ctx.fill(); });
-    /* pulsos correndo pelos ramos */
+    /* pulsos correndo pelos links */
     pulses.forEach(p => {
       for (let k = 0; k < 4; k++) {
-        const tt = clamp(p.t - p.dir * k * .22, 0, p.path.length - .001), idx = Math.floor(tt), f = tt - idx, s = segs[p.path[idx]];
-        P(lerp(s.a[0], s.b[0], f), lerp(s.a[1], s.b[1], f), lerp(s.a[2], s.b[2], f));
-        ctx.fillStyle = k === 0 ? rgba([255, 255, 255], .95 * A) : rgba(rc[s.reg], (.55 - k * .13) * A); ctx.beginPath(); ctx.arc(PX, PY, k === 0 ? 2.2 : 1.8, 0, 6.3); ctx.fill();
-        if (k === 0) { ctx.fillStyle = rgba(rc[s.reg], .35 * A); ctx.beginPath(); ctx.arc(PX, PY, 6, 0, 6.3); ctx.fill(); }
+        const tt = clamp(p.t - k * .2, 0, p.path.length - 1.001), i0 = Math.floor(tt), f = tt - i0, a = p.path[i0], b = p.path[i0 + 1];
+        const x = lerp(SX[a], SX[b], f), y = lerp(SY[a], SY[b], f);
+        ctx.fillStyle = k === 0 ? rgba([255, 255, 255], .95 * A) : rgba(G, (.55 - k * .13) * A); ctx.beginPath(); ctx.arc(x, y, k === 0 ? 2.1 : 1.7, 0, 6.3); ctx.fill();
+        if (k === 0) { ctx.fillStyle = rgba(G, .3 * A); ctx.beginPath(); ctx.arc(x, y, 6, 0, 6.3); ctx.fill(); }
       }
     });
   }
-  /* o núcleo: halo, anéis inclinados e um centro quente que cresce com a voz */
-  P(0, 0, 0); const c0x = PX, c0y = PY, ce = clamp(coreE, 0, 1.4), base = (9 + ce * 17 + Math.sin(t * 3) * 1.1) * lerp(1, 1.25, netAct);
-  const hg = ctx.createRadialGradient(c0x, c0y, 0, c0x, c0y, base * 6);
+  /* o centro: plasma, anéis inclinados e um coração quente que cresce com a voz */
+  P(0, 0, 0); const c0x = PX, c0y = PY, ce = clamp(coreE, 0, 1.4), base = (8 + ce * 14 + Math.sin(t * 3) * 1) * lerp(1, 1.15, netAct);
+  const hg = ctx.createRadialGradient(c0x, c0y, 0, c0x, c0y, base * 5);
   hg.addColorStop(0, rgba(col, (.02 + A * .6) + ce * .25 * A)); hg.addColorStop(.3, rgba(col, (.01 + A * .2))); hg.addColorStop(1, rgba(col, 0));
-  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(c0x, c0y, base * 6, 0, 6.3); ctx.fill();
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(c0x, c0y, base * 5, 0, 6.3); ctx.fill();
   for (let k = 0; k < 3; k++) {
-    const rx = base * (1.9 + k * .7) + ce * 8;
-    ctx.strokeStyle = rgba(col, (.03 + A * .3) + ce * .3 * A); ctx.lineWidth = 1 + ce * 1.2; ctx.beginPath();
-    ctx.ellipse(c0x, c0y, rx, rx * (.32 + .15 * k), t * (.6 + k * .4) * MOTION * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
+    const rx = base * (1.8 + k * .65) + ce * 6;
+    ctx.strokeStyle = rgba(col, (.03 + A * .35) + ce * .3 * A); ctx.lineWidth = 1 + ce; ctx.beginPath();
+    ctx.ellipse(c0x, c0y, rx, rx * (.34 + .14 * k), t * (.7 + k * .4) * MOTION * (k % 2 ? -1 : 1) + k * 1.05, 0, 6.3); ctx.stroke();
   }
-  ctx.fillStyle = rgba(col, .03 + A * .87); ctx.beginPath(); ctx.arc(c0x, c0y, base * .85, 0, 6.3); ctx.fill();
-  ctx.fillStyle = rgba([255, 255, 255], .03 + A * .92); ctx.beginPath(); ctx.arc(c0x, c0y, base * .5, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba(col, .03 + A * .87); ctx.beginPath(); ctx.arc(c0x, c0y, base * .8, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba([255, 255, 255], .03 + A * .92); ctx.beginPath(); ctx.arc(c0x, c0y, base * .46, 0, 6.3); ctx.fill();
   ctx.globalCompositeOperation = "source-over";
 
-  /* palavras que correm entre as pontas e o núcleo */
+  /* palavras que correm entre a borda e o núcleo */
   if (A > .05) {
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = `500 11px ${MONO}`;
     words.forEach(w => {
-      const k = w.t / w.dur, e = w.dir < 0 ? 1 - k : k, r = lerp(24, 168, e), a = w.ang + w.t * .25 * MOTION * w.dir;
+      const k = w.t / w.dur, e = w.dir < 0 ? 1 - k : k, r = lerp(20, 150, e), a = w.ang + w.t * .25 * MOTION * w.dir;
       const al = clamp(Math.min(k * 5, (1 - k) * 2.2), 0, 1) * A;
-      ctx.fillStyle = rgba(rc[w.reg], al); ctx.fillText(w.txt, ncx + Math.cos(a) * r, ncy + Math.sin(a) * r * .78 + Math.sin(t * 2 + w.wob) * 2);
+      ctx.fillStyle = rgba(SHC[w.tone], al); ctx.fillText(w.txt, CX + Math.cos(a) * r, CY + Math.sin(a) * r * .8 + Math.sin(t * 2 + w.wob) * 2);
     });
   }
 
   drawHud(t, now);
   if (S === "clock") drawClock(); else drawActive(el_s, t);
-  drawNotice(t, dt);
+  drawNotice(t);
   requestAnimationFrame(frame);
 }
 
@@ -469,43 +468,49 @@ function drawClock() {
   ctx.letterSpacing = "5px"; ctx.fillStyle = rgba(col, .8); ctx.font = `400 13px ${MONO}`;
   ctx.fillText(`${DIAS[d.getDay()].slice(0, 3)} · ${p(d.getDate())} ${MESES[d.getMonth()]}`, CX, CY + 64); ctx.letterSpacing = "0px";
   const pulse = .55 + .45 * Math.sin(performance.now() / 700);
-  ctx.fillStyle = rgba(PAL.speak, pulse); ctx.beginPath(); ctx.arc(CX, CY + 98, 3, 0, 6.3); ctx.fill();
+  ctx.fillStyle = rgba(G, pulse); ctx.beginPath(); ctx.arc(CX, CY + 98, 3, 0, 6.3); ctx.fill();
   ctx.fillStyle = rgba(col, .45); ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px"; ctx.fillText(batt + "%", CX, H - 38); ctx.letterSpacing = "0px";
 }
 function drawActive(el_s, t) {
-  /* escurece a base para o texto ficar legível por cima da estrutura */
-  const sh = ctx.createLinearGradient(0, 340, 0, H); sh.addColorStop(0, "rgba(0,0,0,0)"); sh.addColorStop(.35, "rgba(0,0,0,.82)"); sh.addColorStop(1, "rgba(0,0,0,.95)");
-  ctx.fillStyle = sh; ctx.fillRect(0, 340, W, H - 340);
+  /* escurece a base para o texto ficar legível por cima do núcleo */
+  const sh = ctx.createLinearGradient(0, 372, 0, H); sh.addColorStop(0, "rgba(0,0,0,0)"); sh.addColorStop(.3, "rgba(0,0,0,.85)"); sh.addColorStop(1, "rgba(0,0,0,.95)");
+  ctx.fillStyle = sh; ctx.fillRect(0, 372, W, H - 372);
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.letterSpacing = "6px";
   ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = 12; ctx.fillStyle = rgba(col, 1); ctx.font = `500 15px ${MONO}`;
   const title = { listen:"OUVINDO", think:"PENSANDO", speak:"FALANDO", show:"INVI" }[S];
-  ctx.fillText(title, CX, 48); ctx.shadowBlur = 0; ctx.letterSpacing = "0px";
-  const FONT = `400 14.5px 'IBM Plex Sans', system-ui, sans-serif`;
+  if (!hasNotice) ctx.fillText(title, CX, 48);
+  ctx.shadowBlur = 0; ctx.letterSpacing = "0px";
+  const FONT = `400 14px 'IBM Plex Sans', system-ui, sans-serif`, TXT = "#d4ffe6";
   if (S === "listen") {
     const n = Math.min(cur.q.length, Math.floor(el_s * 11));
-    para(cur.q.slice(0, n) + (Math.floor(t * 2) % 2 ? "▍" : ""), CX, 400, 330, 22, 3, "#d4ffe6", FONT);
-    ctx.fillStyle = rgba(col, .7); ctx.font = `400 11px ${MONO}`; ctx.fillText("toque de novo quando terminar", CX, 478);
+    para(cur.q.slice(0, n) + (Math.floor(t * 2) % 2 ? "▍" : ""), CX, 412, 330, 22, 3, TXT, FONT);
+    ctx.fillStyle = rgba(col, .7); ctx.font = `400 11px ${MONO}`; ctx.fillText("toque de novo quando terminar", CX, 480);
   } else if (S === "think") {
-    const names = REGS.map(r => r.n), i = focusReg;
-    ctx.fillStyle = rgba(col, .95); ctx.font = `500 13px ${MONO}`; ctx.fillText("consultando " + names[i].toLowerCase() + ".".repeat(1 + Math.floor(t * 3) % 3), CX, 410);
+    ctx.fillStyle = rgba(col, .95); ctx.font = `500 13px ${MONO}`; ctx.fillText("consultando " + KN[focus] + ".".repeat(1 + Math.floor(t * 3) % 3), CX, 424);
   } else {
     const full = S === "show", n = full ? cur.a.length : Math.floor(cur.a.length * clamp(el_s / speakDur, 0, 1));
-    para(cur.a.slice(0, n), CX, 376, 352, 18.5, 6, "#d4ffe6", FONT);
-    if (full) { ctx.font = "22px system-ui, 'Segoe UI Emoji', sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.fillText("👍", CX - 56, 484); ctx.fillText("👎", CX + 56, 484); }
+    para(cur.a.slice(0, n), CX, 396, 352, 18, 5, TXT, FONT);
+    if (full) { ctx.font = "22px system-ui, 'Segoe UI Emoji', sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.fillText("👍", CX - 56, 482); ctx.fillText("👎", CX + 56, 482); }
   }
 }
-function drawNotice(t, dt) {
+/* aviso: texto de terminal, verde brilhante, digitado no topo da tela. Sem caixa, sem cor de alarme. */
+function drawNotice(t) {
   if (hasNotice && t > hasNotice.until) hasNotice = null;
-  noticeY = lerp(noticeY, hasNotice ? 34 : -130, Math.min(1, dt * 9));
-  if (noticeY < -120) return;
-  const n = hasNotice || { sev: 0, text: "" }, c = n.sev === 2 ? PAL.crit : n.sev === 1 ? PAL.warn : PAL.clock;
-  const pulse = n.sev === 2 ? .6 + .4 * Math.sin(t * 9) : 1;
-  ctx.save(); ctx.shadowColor = rgba(c, .7 * pulse); ctx.shadowBlur = 24; rrect(26, noticeY, W - 52, 112, 16); ctx.fillStyle = "rgba(6,10,15,.95)"; ctx.fill(); ctx.shadowBlur = 0;
-  ctx.strokeStyle = rgba(c, pulse); ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
-  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.letterSpacing = "3px"; ctx.fillStyle = rgba(c, 1); ctx.font = `500 12px ${MONO}`;
-  ctx.fillText(["AVISO", "ATENÇÃO", "CRÍTICO"][n.sev], 44, noticeY + 28); ctx.letterSpacing = "0px";
-  const lines = wrap(n.text, W - 96, "500 15px 'IBM Plex Sans', system-ui, sans-serif").slice(0, 3);
-  ctx.fillStyle = "#f2fbff"; ctx.textAlign = "left"; lines.forEach((l, i) => ctx.fillText(l, 44, noticeY + 54 + i * 21));
+  if (!hasNotice) return;
+  const n = hasNotice, age = t - n.t0, fade = clamp((n.until - t) / .8, 0, 1), crit = n.sev === 2;
+  const head = `> NOTICE [${["INFO", "WARN", "CRIT"][n.sev]}]`, lines = [head, ...wrap("$ " + n.text, 330, `500 13px ${MONO}`)];
+  const sh = ctx.createLinearGradient(0, 0, 0, 150); sh.addColorStop(0, `rgba(0,0,0,${.92 * fade})`); sh.addColorStop(.7, `rgba(0,0,0,${.7 * fade})`); sh.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 150);
+  let left = reduce ? 9999 : Math.floor(age * (crit ? 70 : 52)), caretAt = null;
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.font = `500 13px ${MONO}`;
+  lines.forEach((line, i) => {
+    const shown = line.slice(0, Math.max(0, left)); left -= line.length + 4;
+    if (!shown && i) return;
+    const y = 40 + i * 19, flick = crit && Math.floor(t * 8) % 2 === 0 ? 1 : .88;
+    ctx.shadowColor = "rgba(57,255,140,.95)"; ctx.shadowBlur = 9; ctx.fillStyle = i === 0 ? `rgba(120,255,175,${.7 * fade * flick})` : `rgba(57,255,140,${fade * flick})`;
+    ctx.fillText(shown, 36, y); ctx.shadowBlur = 0; caretAt = [36 + ctx.measureText(shown).width, y];
+  });
+  if (caretAt && Math.floor(t * 2.5) % 2 === 0) { ctx.fillStyle = `rgba(57,255,140,${fade})`; ctx.fillRect(caretAt[0] + 3, caretAt[1] - 11, 8, 13); }
 }
 
 setState("clock"); ev("tela em Idle · relógio");
