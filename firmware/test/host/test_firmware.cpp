@@ -689,11 +689,11 @@ static void testPictureScreen() {
 static void testAnimationAsked() {   // only by a person's touch, and at once
   Ui u; u.s.picture = true; u.run(20); u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Picture) && u.v.plays == 0);
   u.tap(); u.run(20); CHECK(u.v.plays == 1); u.settle(); CHECK(u.v.plays == 1);
-  ++u.s.noticeSeq; u.run(20); u.tap(); u.settle(); CHECK(u.v.plays == 1);           // it closed the notice
-  u.app.swipe(u.now); u.tap(); u.settle(); CHECK(u.on(Screen::Clock) && u.v.plays == 1);
-  u.app.hold(u.now); u.run(20); u.tap(); u.settle(); CHECK(u.on(Screen::Picture) && u.v.plays == 2);
-  u.app.hold(u.now); u.run(20); u.app.powerKey(u.now); u.run(20); CHECK(u.v.plays == 3);
-  u.app.hold(u.now); u.run(20); u.app.raise(u.now); u.run(20); CHECK(u.on(Screen::Picture) && u.v.plays == 3);
+  ++u.s.noticeSeq; u.run(20); CHECK(u.v.notice); u.tap(); u.run(20); CHECK(!u.v.notice && u.v.plays == 2);   // closes the notice and plays
+  u.app.swipe(u.now); u.tap(); u.settle(); CHECK(u.on(Screen::Clock) && u.v.plays == 2);
+  u.app.hold(u.now); u.run(20); u.tap(); u.settle(); CHECK(u.on(Screen::Picture) && u.v.plays == 3);
+  u.app.hold(u.now); u.run(20); u.app.powerKey(u.now); u.run(20); CHECK(u.v.plays == 4);
+  u.app.hold(u.now); u.run(20); u.app.raise(u.now); u.run(20); CHECK(u.on(Screen::Picture) && u.v.plays == 4);
 }
 
 static void testAnimationFile() {

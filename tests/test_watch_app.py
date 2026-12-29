@@ -105,6 +105,11 @@ class FlashTest(unittest.TestCase):
         self.assertEqual([table[n][0] for n in ("nvs", "otadata", "app0")], [wf.NVS, wf.OTADATA, wf.APP0])
         size = table["app0"][1]
         self.assertEqual(int(size[:-1]) * 1048576 if size.endswith("M") else int(size, 0), wf.APP_SIZE)
+        self.assertEqual(table["app1"], (wf.APP0 + wf.APP_SIZE, size))
+        spare, end = table["spare"][0], table["spare"][0] + int(table["spare"][1], 0)
+        self.assertEqual((spare, wf.PICTURE_LOW - spare, wf.ANIMATION - spare), (wf.PICTURE, 0x70000, 0xE0000))  # picture.cpp, animation.cpp
+        self.assertEqual(wf.ANIMATION_LOW, wf.ANIMATION + wf.ANIMATION_SIZE)
+        self.assertLessEqual(wf.ANIMATION_LOW + wf.ANIMATION_SIZE, end)
 
     def test_errors_say_what_to_do(self):
         with self.assertRaisesRegex(wf.FlashError, "Segure BOOT"):
@@ -293,7 +298,7 @@ class PictureTest(unittest.TestCase):
         self.assertEqual(crc, zlib.crc32(data[16:]))
         self.assertEqual(struct.unpack("<4H", data[16:24]), (0xF800, 0x07E0, 0x001F, 0))
         self.assertLessEqual(wf.PICTURE + len(data), wf.PICTURE_LOW)
-        self.assertLessEqual(wf.PICTURE_LOW + len(data), 0xFF0000)
+        self.assertLessEqual(wf.PICTURE_LOW + len(data), wf.ANIMATION)
         with self.assertRaises(wf.FlashError):
             wf.pack_picture(b"123")
 
@@ -310,8 +315,6 @@ class PictureTest(unittest.TestCase):
             self.assertEqual(tuple(place), box)
             self.assertEqual(struct.unpack("<2H", body[at:at + 4]), (0, 0xF800 if i == 1 else 0))
             self.assertEqual(zlib.decompress(body[at + 512:at + length], -12), pixels)
-        self.assertLessEqual(wf.PICTURE_LOW + 16 + w * h * 2, wf.ANIMATION)
-        self.assertEqual(wf.ANIMATION + wf.ANIMATION_SIZE, 0xFF0000)
         for wrong in (((0, 0, 2, 2), [], b"123"), ((1, 0, 2, 2), [], b"1234"), ((w, 0, 2, 2), [], b"1234")):
             with self.assertRaises(wf.FlashError):
                 wf.pack_animation([wrong], 40)

@@ -10,10 +10,11 @@
 
 using namespace watch;
 
-constexpr size_t OFFSET = 0xE0000;                 // in "spare", after the two pictures (tools/watch_flash.py)
+constexpr size_t OFFSET = 0xE0000, SLOT = 0x300000;   // in "spare", after the two pictures (tools/watch_flash.py)
 constexpr size_t WINDOW = 4096, STRIP = 2048;      // bytes of history, pixels per trip to the panel
 
-static Animation animation;
+static Animation animations[PICTURE_SLOTS];
+static const Animation* current = &animations[0];
 static uint16_t colors[256];
 static bool playing;
 static int next;
@@ -24,12 +25,13 @@ static uint16_t* strip;
 static struct { uint32_t frames, ms, worstUs, workUs, panelUs; } last;   // the latest time it played to the end
 static uint32_t worstUs, workUs, panelUs, refused, cut;
 
-void animationBegin() {
+static void load(PictureSlot slot) {
+  Animation& animation = animations[slot];
   const esp_partition_t* area = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "spare");
   const void* data;
   esp_partition_mmap_handle_t handle;
-  if (!area || esp_partition_mmap(area, OFFSET, area->size - OFFSET, ESP_PARTITION_MMAP_DATA, &data, &handle) != ESP_OK) return;
-  if (!animation.open((const uint8_t*)data, area->size - OFFSET, SCREEN_W, SCREEN_H) ||
+  if (!area || esp_partition_mmap(area, OFFSET + slot * SLOT, SLOT, ESP_PARTITION_MMAP_DATA, &data, &handle) != ESP_OK) return;
+  if (!animation.open((const uint8_t*)data, SLOT, SCREEN_W, SCREEN_H) ||
       esp_rom_crc32_le(0, animation.body, animation.bodySize) != animation.crc) {
     animation.body = nullptr;
     esp_partition_munmap(handle);
@@ -37,24 +39,26 @@ void animationBegin() {
   }
 }
 
-bool animationOn() { return animation.body != nullptr; }
+void animationBegin() { load(PICTURE_USUAL); load(PICTURE_LOW); }
+bool animationOn(PictureSlot slot) { return animations[slot].body != nullptr; }
 
 void animationStop() {
-  if (playing && next < animation.frames) ++cut;
+  if (playing && next < current->frames) ++cut;
   playing = false;
   heap_caps_free(inflator); inflator = nullptr;
   heap_caps_free(window); window = nullptr;
   heap_caps_free(strip); strip = nullptr;
 }
 
-void animationStart(uint32_t now) {
-  if (!animationOn()) return;
+void animationStart(PictureSlot slot, uint32_t now) {
+  if (!animationOn(slot)) return;
   if (!playing) {     // borrowed only while it plays
     inflator = (tinfl_decompressor*)heap_caps_malloc(sizeof *inflator, MALLOC_CAP_SPIRAM);   // 11 KB: the fast memory is for the radios
     window = (uint8_t*)heap_caps_malloc(WINDOW, MALLOC_CAP_INTERNAL);
     strip = (uint16_t*)heap_caps_malloc(STRIP * 2, MALLOC_CAP_INTERNAL);
     if (!inflator || !window || !strip) { ++refused; animationStop(); return; }
   }
+  current = &animations[slot];
   playing = true;
   next = 0;
   startedAt = now;
@@ -95,20 +99,21 @@ static bool draw(const AnimationFrame& f) {
 
 bool animationTurn(uint32_t now) {
   if (!playing) return false;
-  if (now - startedAt < (uint32_t)(next * animation.frameMs)) return true;
+  if (now - startedAt < (uint32_t)(next * current->frameMs)) return true;
   uint32_t since = micros();
-  bool ok = draw(animation.frame(next));
+  bool ok = draw(current->frame(next));
   uint32_t took = micros() - since;
   workUs += took;
   if (took > worstUs) worstUs = took;
-  if (ok && ++next < animation.frames) return true;
+  if (ok && ++next < current->frames) return true;
   if (ok) last = {(uint32_t)next, millis() - startedAt, worstUs, workUs, panelUs};
   animationStop();
   return false;
 }
 
 void animationReport(Print& out) {
-  out.printf("animacao=%s\nanimacao_sem_memoria=%u\nanimacao_cortada=%u\n", animationOn() ? "sim" : "nao", (unsigned)refused, (unsigned)cut);
+  out.printf("animacao=%s\nanimacao_fraca=%s\nanimacao_sem_memoria=%u\nanimacao_cortada=%u\n", animationOn(PICTURE_USUAL) ? "sim" : "nao",
+             animationOn(PICTURE_LOW) ? "sim" : "nao", (unsigned)refused, (unsigned)cut);
   if (last.frames)
     out.printf("animacao_quadros=%u\nanimacao_ms=%u\nanimacao_pior_us=%u\nanimacao_media_us=%u\nanimacao_painel_us=%u\n", (unsigned)last.frames,
                (unsigned)last.ms, (unsigned)last.worstUs, (unsigned)(last.workUs / last.frames), (unsigned)(last.panelUs / last.frames));

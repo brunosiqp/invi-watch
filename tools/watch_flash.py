@@ -32,12 +32,12 @@ KEY_HEADER = ROOT / "firmware" / "include" / "release_key.h"
 BUILD = ROOT / "firmware" / ".pio" / "build" / "t-watch-ultra"
 FLASH_SIZE = 16 * 1024 * 1024
 # firmware/partitions.csv: settings (nvs) 0x9000-0xE000, which slot to start (otadata) 0xE000-0x10000, app0 0x10000.
-NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x600000
+NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x400000
 
 # A partição "spare", que uma atualização não toca: a imagem da tela parada e a de pouca bateria.
-PICTURE, PICTURE_LOW, SCREEN = 0xC10000, 0xC80000, (410, 502)
-# E a animação que toca sobre a de pouca bateria: vai até o fim da partição.
-ANIMATION, ANIMATION_SIZE = 0xCF0000, 0x300000
+PICTURE, PICTURE_LOW, SCREEN = 0x810000, 0x880000, (410, 502)
+# E a animação de cada uma. A hora fica neste pedaço da tela (x, y, x, y), que o relógio escreve por cima.
+ANIMATION, ANIMATION_LOW, ANIMATION_SIZE, HOUR = 0x8F0000, 0xBF0000, 0x300000, (120, 18, 290, 66)
 
 
 class FlashError(Exception):

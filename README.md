@@ -21,7 +21,7 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | iPhone notifications over Bluetooth, paired with a six-digit code | Paired with an iPhone 16e on the device |
 | Desktop program: status, settings, tests and updates over USB (`tools/watch_app.py`) | Done, used with the real watch |
 | Step counter, a picture of your own on the idle screen, red clock on low battery | Work on the device; step accuracy still to be measured |
-| An HTML animation of your own on the low battery screen (`tools/watch_animation.py`) | Works on the device at about 24 frames per second |
+| HTML animations of your own on the idle and low battery screens (`tools/watch_animation.py`) | Works on the device at about 24 frames per second |
 | Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 
 ## How it works

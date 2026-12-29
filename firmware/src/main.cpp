@@ -6,7 +6,7 @@
 //   audio.cpp      microphone and speaker
 //   health.cpp     steps and "raise to look"
 //   picture.cpp    the person's own pictures for the idle screen
-//   animation.cpp  their animation, played when the red picture is touched
+//   animation.cpp  their animations, played when a picture is touched
 //   ble.cpp        Bluetooth pairing with the iPhone and its notifications
 //   settings.cpp   what is stored in flash, and the USB console
 //   lib/watchproto protocol, conversation, updates and navigation, with host tests
@@ -167,12 +167,15 @@ static UiClock readClock(uint32_t now) {
   return c;
 }
 
-// The animation belongs to the red picture. True = it has the screen now, and nothing else may be drawn.
+// Each picture has its animation. True = it has the screen now, and nothing else may be drawn.
 static bool animate(uint32_t now) {
   static uint32_t played;
   static bool before;
-  bool there = view.screen == Screen::Picture && view.low && !view.notice && pictureOn(PICTURE_LOW);
-  if (view.plays != played) { played = view.plays; if (there) animationStart(now); }
+  static PictureSlot shown;
+  PictureSlot slot = view.low && pictureOn(PICTURE_LOW) ? PICTURE_LOW : PICTURE_USUAL;   // the same choice as uiUpdate
+  bool there = view.screen == Screen::Picture && !view.notice && slot == shown;
+  shown = slot;                                                    // the battery changed the picture: that stops it
+  if (view.plays != played) { played = view.plays; if (there) animationStart(slot, now); }
   if (!there) animationStop();
   bool playing = animationTurn(now);
   if (before && !playing) lv_obj_invalidate(lv_screen_active());   // back to the still picture, with the hour

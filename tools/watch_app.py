@@ -408,7 +408,7 @@ class App:
 
     def remove_picture(self):
         def action(flasher):
-            flasher.write([(wf.PICTURE, wf.blank(0x1000)), (wf.PICTURE_LOW, wf.blank(0x1000)), (wf.ANIMATION, wf.blank(0x1000))])
+            flasher.write([(wf.PICTURE, wf.blank(0x1000)), (wf.PICTURE_LOW, wf.blank(0x1000)), (wf.ANIMATION, wf.blank(0x1000)), (wf.ANIMATION_LOW, wf.blank(0x1000))])
             self.link.wait_back()
         self.flash("Tirando as imagens", action, "A tela da hora voltou ao normal.")
 

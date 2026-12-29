@@ -144,8 +144,8 @@ class App {
   // ---- Gestures. They may leave a command to be taken with take().
   void tap(uint32_t now, int x, int y, const Snapshot& s) {
     lastAct_ = now;
+    if (screen_ == Screen::Picture) ++plays_;                         // every touch, and at once: no waiting for a second tap
     if (noticeOn_ && !busy(screen_)) { noticeOn_ = false; return; }  // the first tap closes the alert
-    if (screen_ == Screen::Picture) ++plays_;                         // at once: it does not wait for a second tap
     switch (screen_) {
       case Screen::Listening: pending_ = Cmd::Talk; return;          // "I am done talking"
       case Screen::Speaking: pending_ = Cmd::Dismiss; return;
