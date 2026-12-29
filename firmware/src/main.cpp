@@ -1,83 +1,175 @@
-// NOT TESTED ON HARDWARE (the T-Watch Ultra arrives in January 2027).
+// Invi Watch on the LILYGO T-Watch Ultra.
 //
-// What is verified: lib/watchproto (protocol + conversation state machine) builds with
-// -Wall -Wextra -Werror and passes the host tests (python tools/run_firmware_tests.py).
-// What is NOT verified: everything in WatchIo below. Each TODO needs the manufacturer's pin map
-// and a real device. Do not trust it until it has run on the watch.
+//   this file      screen, touch, buttons, battery, vibration (Arduino loop, core 1). It owns the I2C
+//                  bus and LVGL: nothing else may touch them.
+//   net.cpp        Wi-Fi, gateway, updates (own task, core 0)
+//   audio.cpp      microphone and speaker
+//   settings.cpp   what is stored in flash, and the USB console
+//   lib/watchproto protocol, conversation, updates and navigation, with host tests
+//   lib/watchui    the drawing, also rendered on a PC by tools/render_screens.py
 #include <Arduino.h>
+#include <LV_Helper.h>
+#include <LilyGoLib.h>
+#include <app.h>
+#include <sys/time.h>
+#include <watchui.h>
 
-#include "session.h"
+#include "audio.h"
+#include "net.h"
+#include "settings.h"
 
-class WatchIo : public watch::Io {
- public:
-  bool send(const uint8_t*, size_t) override {
-    return false;  // TODO: write to the TLS socket (WiFiClientSecure, pinned gateway certificate)
-  }
-  size_t readMic(uint8_t*, size_t) override {
-    return 0;  // TODO: read PCM s16le 16 kHz mono from the microphone (I2S / PDM)
-  }
-  void showText(const char*, size_t) override {
-    // TODO: draw on the display
-  }
-  void playPcm(const uint8_t*, size_t) override {
-    // TODO: write to the speaker (I2S), queue chunks so playback does not stutter
-  }
-  void showNotice(uint8_t, const char*, size_t) override {
-    // TODO: draw the alert (red for 2, amber for 1) and vibrate for severity 1 and 2
-  }
-  uint32_t nowMs() override { return millis(); }
+using namespace watch;
 
-  // ---- Updates (docs/UPDATES.md). Verified on the host with a fake; the real calls need the device.
-  void offerUpdate(const char*, uint32_t, const char*, size_t) override {
-    // TODO: show "update vX.Y.Z: tap to install" (design/watch-ui.html); on tap call
-    //       session.acceptUpdate(), on dismiss session.declineUpdate()
-  }
-  void updateProgress(uint32_t, uint32_t) override {
-    // TODO: draw the progress bar
-  }
-  bool otaBegin(uint32_t) override {
-    return false;  // TODO: esp_ota_get_next_update_partition + esp_ota_begin(part, size, &handle)
-  }
-  bool otaWrite(const uint8_t*, size_t) override {
-    return false;  // TODO: esp_ota_write(handle, data, len)
-  }
-  bool verifySignature(const uint8_t*, size_t, const uint8_t*, size_t) override {
-    return false;  // TODO: mbedtls_sha256 of the message, mbedtls_pk_verify with the baked-in P-256
-                   //       public key (tools/release.py prints it as a C array). Keep returning false
-                   //       until it is implemented: that makes updates impossible, which is safe.
-  }
-  bool otaFinish() override {
-    return false;  // TODO: esp_ota_end(handle) + esp_ota_set_boot_partition(part)
-  }
-  void otaAbort() override {
-    // TODO: esp_ota_abort(handle)
-  }
-  void reboot() override {
-    // TODO: esp_restart()
-  }
-  void confirmBoot() override {
-    // TODO: esp_ota_mark_app_valid_cancel_rollback(); needs CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE.
-    //       Without the confirmation the bootloader returns to the previous firmware on the next reset.
-  }
-};
+constexpr uint8_t BRIGHTNESS = 170;
+constexpr uint32_t HOLD_MS = 650;
+constexpr int SLIP_PX = 45;          // a finger that moved more than this was not a tap
+constexpr time_t TIME_IS_REAL = 1782864000;  // 2026-07-01: anything earlier is an unset clock
 
-static WatchIo io;
-static uint8_t parserStorage[8200];  // gateway sends AUDIO_REPLY chunks of at most 8192 bytes
-static watch::Session session(io, parserStorage, sizeof parserStorage);
+static App app;
+static Snapshot snap;
+static Power power;
+static lv_indev_t* touch;
+static bool bootPressed, powerPressed, screenOn = true;
 
-void setup() {
-  Serial.begin(115200);
-  // TODO: init display, touch/button, audio, Wi-Fi and TLS connection; send HELLO
-  //       (watch::encodeHello(deviceId, credential, buf, cap, FIRMWARE_VERSION)) once connected.
-  //       After the first healthy connection of a new firmware: session.markHealthy().
+static void onEvent(const DeviceEvent& e, void*) {
+  if (e.type == BUTTON_EVENT && e.payload.button.event == BUTTON_EVENT_CLICK) bootPressed = true;
+  if (e.type == POWER_EVENT && e.payload.pmu == PMU_EVENT_KEY_CLICKED) powerPressed = true;
 }
 
-// Screens and gestures (design/watch-ui.html): one tap = clock, double tap = Invi (calm),
-// long press = screen off, 25 s idle on Invi -> clock, 60 s idle on the clock -> screen off.
-// On the Invi screen one tap talks (session.trigger()). A NOTICE lights a sleeping screen.
+static void vibrate(uint8_t effect) {  // DRV2605 library: 1 strong click, 7 soft bump, 14 strong buzz, 47 long buzz
+  instance.setHapticEffects(effect);
+  instance.vibrator();
+}
+
+static void readTouch(uint32_t now) {
+  static bool down, held;
+  static uint32_t since;
+  static lv_point_t start, last;
+  if (!touch) return;
+  bool pressed = lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED;
+  if (pressed) lv_indev_get_point(touch, &last);
+  if (pressed && !down) { start = last; since = now; held = false; }
+  bool still = abs(last.x - start.x) < SLIP_PX && abs(last.y - start.y) < SLIP_PX;
+  if (pressed && down && !held && still && now - since >= HOLD_MS) {
+    held = true;
+    app.hold(now);
+  }
+  if (!pressed && down && !held && still) app.tap(now, start.x, start.y, snap);
+  down = pressed;
+}
+
+static void readPower(uint32_t now) {
+  static uint32_t next;
+  if ((int32_t)(now - next) < 0) return;
+  next = now + (screenOn ? 5000 : 30000);
+  float percent = instance.getBatteryPercent();
+  power.percent = percent >= 0 && percent <= 100 ? (int)percent : -1;
+  power.charging = instance.isCharging();
+}
+
+// The RTC keeps the hour while the watch is off; the network corrects it when there is one.
+static void clockFromRtc() {
+  setenv("TZ", "<-03>3", 1);
+  tzset();
+  struct tm t = {};
+  instance.rtc.getDateTime(&t);
+  t.tm_isdst = 0;
+  time_t at = mktime(&t);
+  if (at < TIME_IS_REAL) return;
+  timeval tv = {at, 0};
+  settimeofday(&tv, nullptr);
+}
+
+static UiClock readClock(uint32_t now) {
+  static uint32_t saveAt;
+  time_t at = time(nullptr);
+  UiClock c = {};
+  if (at < TIME_IS_REAL) return c;
+  struct tm t;
+  localtime_r(&at, &t);
+  if (snap.wifi && (int32_t)(now - saveAt) >= 0) {
+    instance.rtc.setDateTime(t);
+    saveAt = now + (saveAt ? 6 * 3600 * 1000 : 60000);  // once soon after connecting, then rarely
+  }
+  c = {true, t.tm_hour, t.tm_min, t.tm_sec, t.tm_mday, t.tm_mon, t.tm_wday};
+  return c;
+}
+
+static void screenPower(bool on) {
+  if (on == screenOn) return;
+  screenOn = on;
+  if (on) {
+    setCpuFrequencyMhz(240);
+    instance.wakeupDisplay();
+    delay(120);                      // the panel needs this after leaving sleep
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(nullptr);
+    instance.setBrightness(BRIGHTNESS);
+  } else {
+    lv_refr_now(nullptr);
+    instance.setBrightness(0);
+    instance.sleepDisplay();
+    setCpuFrequencyMhz(80);          // the lowest the Wi-Fi accepts
+  }
+}
+
+// What the wrist should feel. One place, so nothing vibrates twice for the same event.
+static void feel(Screen screen) {
+  static Screen before = Screen::Boot;
+  static uint32_t notice;
+  if (snap.noticeSeq != notice) {
+    notice = snap.noticeSeq;
+    if (snap.noticeSeverity == 1) vibrate(14);
+    if (snap.noticeSeverity == 2) vibrate(47);
+  } else if (screen != before) {
+    if (screen == Screen::Listening) vibrate(1);
+    if (screen == Screen::Thinking) vibrate(7);
+    if (screen == Screen::UpdateOffer) vibrate(14);
+  }
+  before = screen;
+}
+
+void setup() {
+  Serial.setRxBufferSize(4096);      // a pinned certificate arrives as one long line
+  Serial.begin(115200);
+  settingsLoad();
+
+  LilyGoDeviceInitOptions o = instance.getDefaultInitOptions();
+  o.initFatfs = o.initNfc = o.initGps = o.initRadio = o.initSd = o.initSensor = false;  // unused: saves battery
+  instance.begin(o);
+  beginLvglHelper(instance);
+  for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
+    if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) touch = i;
+  instance.onEvent(BUTTON_EVENT, onEvent);
+  instance.onEvent(POWER_EVENT, onEvent);
+  clockFromRtc();
+
+  uiBegin();
+  uiUpdate(View(), snap, power, UiClock(), millis(), 0, FIRMWARE_VERSION);
+  lv_refr_now(nullptr);
+  instance.setBrightness(BRIGHTNESS);
+
+  audioBegin();
+  netBegin();
+}
 
 void loop() {
-  session.tick();
-  // TODO: if the socket has bytes, session.onBytes(data, len)
-  // TODO: on the talk trigger, session.trigger(); on a thumbs gesture, session.thumbs(up)
+  uint32_t now = millis();
+  instance.loop();
+  consoleLoop();
+  readPower(now);
+  netSnapshot(snap);
+
+  View view = app.update(now, snap, power);
+  readTouch(now);
+  if (bootPressed) { bootPressed = false; app.button(now, snap); }
+  if (powerPressed) { powerPressed = false; app.powerKey(now); }
+  netCommand(app.take());
+
+  if (view.screen != Screen::Sleep) screenPower(true);
+  feel(view.screen);
+  uiUpdate(view, snap, power, readClock(now), now, audioLevel(), FIRMWARE_VERSION);
+  lv_timer_handler();
+  if (view.screen == Screen::Sleep) screenPower(false);
+  delay(screenOn ? 5 : 40);
 }

@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "../../lib/watchproto/session.h"
+#include "../../lib/watchproto/ws.h"
+#include "../../lib/watchproto/app.h"
 #include "golden.h"
 
 using namespace watch;
@@ -44,7 +46,7 @@ struct FakeIo : Io {
   std::vector<uint8_t> flashed;
   std::vector<uint8_t> signedMsg, signature;
   uint32_t progressDone = 0;
-  bool begun = false, finished = false, aborted = false, rebooted = false, confirmed = false;
+  bool begun = false, finished = false, aborted = false, rebooted = false;
   bool signatureOk = true, writeOk = true;
   void offerUpdate(const char* v, uint32_t size, const char* n, size_t nl) override {
     offers.push_back(std::string(v) + " " + std::to_string(size) + " " + std::string(n, nl));
@@ -63,7 +65,9 @@ struct FakeIo : Io {
   bool otaFinish() override { finished = true; return true; }
   void otaAbort() override { aborted = true; }
   void reboot() override { rebooted = true; }
-  void confirmBoot() override { confirmed = true; }
+  bool speaking = false, stopped = false;
+  bool playing() override { return speaking; }
+  void stopPlaying() override { stopped = true; speaking = false; }
 };
 
 static void testGoldenEncoding() {
@@ -247,8 +251,6 @@ static void testUpdateHappyPath() {
   CHECK(io.signature == std::vector<uint8_t>(sig, sig + sizeof sig));
   CHECK(io.finished && io.rebooted && !io.aborted);
   CHECK(same(io.sent.back().data(), io.sent.back().size(), GOLDEN_UPDATE_RESULT_OK));
-  s.markHealthy();
-  CHECK(io.confirmed);
 }
 
 static void runUpdate(FakeIo& io, Session& s, const uint8_t* image, size_t n, bool withEnd = true) {
@@ -316,7 +318,285 @@ static void testUpdateNeedsATapAndAnOffer() {
   CHECK(!t.updateOffered());
 }
 
+static void testConnection() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  s.onConnected();
+  CHECK(same(io.sent.back().data(), io.sent.back().size(), GOLDEN_PING));  // asks "did you accept me?"
+  CHECK(!s.online());
+  feedAll(s, GOLDEN_PING, sizeof GOLDEN_PING);
+  CHECK(s.online() && !s.denied());
+
+  // The hotspot drops with half a frame in the buffer: the next connection must start clean.
+  s.trigger();
+  s.onBytes(GOLDEN_TEXT, 7);
+  s.onDisconnected();
+  CHECK(s.state() == State::Showing && io.texts.back() == "connection lost" && !s.online());
+  CHECK(!s.thumbs(true));
+  s.onConnected();
+  feedAll(s, GOLDEN_PING, sizeof GOLDEN_PING);
+  CHECK(s.online() && !s.linkDead());
+
+  // Idle: one PING every PING_MS keeps the gateway from dropping us; silence means a dead link.
+  s.dismiss();
+  size_t before = io.sent.size();
+  io.now += PING_MS; s.tick();
+  CHECK(io.sent.size() == before + 1 && io.sent.back()[0] == PING);
+  CHECK(!s.linkDead());
+  io.now += DEAD_MS; s.tick();
+  CHECK(s.linkDead());
+
+  // Refused credential: reported as denied, so the firmware backs off instead of being locked out.
+  const char* no = "access denied";
+  auto err = frame(ERROR, (const uint8_t*)no, strlen(no));
+  s.onConnected();
+  feedAll(s, err.data(), err.size());
+  CHECK(s.denied() && !s.online() && !s.linkDead());
+
+  // A broken stream asks for a new connection.
+  s.onConnected();
+  const uint8_t garbage[] = {0x63, 0, 0, 0, 0};
+  s.onBytes(garbage, sizeof garbage);
+  CHECK(s.linkDead());
+  s.onDisconnected(); s.onConnected();
+  CHECK(!s.linkDead());
+}
+
+static void testLateAnswerIsDropped() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  s.onConnected();
+  s.trigger(); s.trigger();
+  io.now += WAIT_TIMEOUT_MS; s.tick();
+  CHECK(io.texts.back() == "timeout" && s.linkDead());
+  size_t shown = io.texts.size();
+  feedAll(s, GOLDEN_TEXT, sizeof GOLDEN_TEXT);
+  feedAll(s, GOLDEN_DONE, sizeof GOLDEN_DONE);
+  CHECK(io.texts.size() == shown && !s.thumbs(true));
+}
+
+static void testThumbsOutliveTheVoice() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  s.trigger(); s.trigger();
+  io.speaking = true;                      // 11 s of speech, longer than SHOW_MS
+  feedAll(s, GOLDEN_DONE, sizeof GOLDEN_DONE);
+  for (int i = 0; i < 110; ++i) { io.now += 100; s.tick(); }
+  CHECK(s.state() == State::Showing && s.thumbs(true));
+  io.speaking = false;
+  io.now += SHOW_MS - 200; s.tick();
+  CHECK(s.state() == State::Showing);      // the full time counts from the end of the voice
+  io.now += 300; s.tick();
+  CHECK(s.state() == State::Idle);
+
+  s.trigger(); s.trigger();
+  feedAll(s, GOLDEN_DONE, sizeof GOLDEN_DONE);
+  io.speaking = true;
+  s.trigger();                             // interrupting the answer with a new question
+  CHECK(io.stopped && s.state() == State::Recording);
+}
+
+static void testUpdateDiesWithTheConnection() {
+  FakeIo io;
+  uint8_t storage[8200];
+  Session s(io, storage, sizeof storage);
+  s.onConnected();
+  runUpdate(io, s, GOLDEN_IMAGE, 2, false);
+  s.onDisconnected();
+  CHECK(io.aborted && !io.finished && !io.rebooted && s.state() == State::Showing);
+}
+
+static void testVersions() {
+  CHECK(isNewer("1.2.0", "1.1.9") && isNewer("0.10.0", "0.9.0") && isNewer("v2.0.0", "1.99.99"));
+  CHECK(!isNewer("1.2.0", "1.2.0") && !isNewer("1.1.0", "1.2.0"));
+  CHECK(!isNewer("1.2", "1.0.0") && !isNewer("1.2.0-beta", "1.0.0") && !isNewer("", "1.0.0") && !isNewer("1.2.0", "dev"));
+}
+
+static bool parses(const std::string& s, Manifest& m) { return parseManifest(s.data(), s.size(), m); }
+
+static void testManifest() {
+  Manifest m;
+  std::string good((const char*)GOLDEN_MANIFEST, sizeof GOLDEN_MANIFEST);  // written like tools/release.py
+  CHECK(parses(good, m));
+  CHECK(std::string(m.version) == "1.2.0" && m.size == 3 && std::string(m.file) == "invi-watch-1.2.0.bin");
+  CHECK(std::string(m.notes) == "Correção do \"microfone\" ⌚");     // \u escapes and quotes
+  CHECK(m.signatureLen == 3 && m.signature[0] == 0x30 && m.signature[2] == 0x02);
+
+  // The whole path the GitHub download takes, down to the bytes that get signed.
+  FakeIo io; Updater u(io);
+  CHECK(!u.begin(m.version, m.size, m.sha256) && !u.write(GOLDEN_IMAGE, 3) && !u.finish(m.signature, m.signatureLen));
+  CHECK(io.finished && io.signedMsg.size() == sizeof GOLDEN_SIGNED_MESSAGE &&
+        !memcmp(io.signedMsg.data(), GOLDEN_SIGNED_MESSAGE, io.signedMsg.size()));
+
+  for (size_t cut = 0; cut < good.size() - 2; ++cut) CHECK(!parses(good.substr(0, cut), m));  // truncated anywhere
+  auto with = [&](const char* from, const char* to) {
+    std::string s = good; size_t at = s.find(from); CHECK(at != std::string::npos);
+    return s.replace(at, strlen(from), to);
+  };
+  CHECK(!parses(with("invi-watch-1.2.0.bin", "../../evil.bin"), m));  // the name goes into a URL
+  CHECK(!parses(with("\"1.2.0\"", "\"1.2\""), m));
+  CHECK(!parses(with("\"size\": 3", "\"size\": 99999999999"), m));
+  CHECK(!parses(with("\"size\": 3", "\"size\": -3"), m));
+  CHECK(!parses(with("304502", "30450"), m));
+  CHECK(parses(with("\"size\": 3", "\"size\": 3, \"minimum\": \"0.1.0\", \"beta\": false"), m));  // future keys
+  CHECK(!parses("<html>Not Found</html>", m));
+  std::string longNotes = with("Corre", std::string(400, 'x').c_str());
+  CHECK(parses(longNotes, m) && strlen(m.notes) == NOTES_MAX - 1);
+}
+
+struct WsSink : WsDecoder::Sink {
+  std::string data, pings; int pingCount = 0;
+  void wsData(const uint8_t* d, size_t n) override { data.append((const char*)d, n); }
+  void wsPing(const uint8_t* d, size_t n) override { pings.append((const char*)d, n); ++pingCount; }
+};
+
+static void testWebSocket() {
+  // Our frames are byte-identical to watchgw.websocket.build_frame.
+  std::vector<uint8_t> small(GOLDEN_IMAGE, GOLDEN_IMAGE + 3), big(300, 'a');
+  uint8_t head[WS_HEADER_MAX]; uint32_t mask; const uint8_t key[4] = {1, 2, 3, 4}; memcpy(&mask, key, 4);
+  size_t h = wsFrame(WS_BINARY, small.data(), small.size(), mask, head);
+  std::vector<uint8_t> f(head, head + h); f.insert(f.end(), small.begin(), small.end());
+  CHECK(same(f.data(), f.size(), GOLDEN_WS_CLIENT_SMALL));
+  h = wsFrame(WS_BINARY, big.data(), big.size(), mask, head);
+  f.assign(head, head + h); f.insert(f.end(), big.begin(), big.end());
+  CHECK(same(f.data(), f.size(), GOLDEN_WS_CLIENT_BIG));
+
+  // A ping in the middle, a 300 byte message and one over 64 KiB, in every kind of split.
+  for (size_t step : {(size_t)1, (size_t)7, (size_t)1460, sizeof GOLDEN_WS_SERVER}) {
+    WsDecoder d; WsSink sink; d.reset();
+    std::vector<uint8_t> in(GOLDEN_WS_SERVER, GOLDEN_WS_SERVER + sizeof GOLDEN_WS_SERVER);
+    for (size_t i = 0; i < in.size(); i += step) CHECK(d.feed(&in[i], std::min(step, in.size() - i), sink));
+    CHECK(sink.data == "abc" + std::string(300, 'b') && sink.pings == "hi" && sink.pingCount == 1);
+    std::vector<uint8_t> huge = {0x82, 127, 0, 0, 0, 0, 0, 1, 0x11, 0x70};
+    huge.resize(10 + 70000, 'z');
+    for (size_t i = 0; i < huge.size(); i += 1000) CHECK(d.feed(&huge[i], std::min((size_t)1000, huge.size() - i), sink));
+    CHECK(sink.data.size() == 303 + 70000);
+    uint8_t close[] = {0x88, 2, 3, 0xe8};
+    CHECK(!d.feed(close, sizeof close, sink));
+  }
+  char req[512]; uint8_t nonce[16]; memcpy(nonce, "the sample nonce", 16);
+  size_t n = wsRequest("relogio.example.com", "/watch", nonce, req, sizeof req);
+  CHECK(n == strlen(req) && strstr(req, "Host: relogio.example.com\r\n") &&
+        strstr(req, "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));   // RFC 6455's example
+  CHECK(wsRequest("h", "/watch", nonce, req, 40) == 0);
+  CHECK(wsAccepted("HTTP/1.1 101 Switching Protocols\r\n") && !wsAccepted("HTTP/1.1 530 \r\n"));
+}
+
+// ---- Navigation. `ui` walks the clock the way the firmware loop does.
+struct Ui {
+  App app; Snapshot s; Power p; uint32_t now = 1000; View v;
+  Ui() { s.configured = s.wifi = s.online = true; p.percent = 80; run(BOOT_MS + 100); }
+  void run(uint32_t ms) { for (uint32_t end = now + ms; now < end; now += 20) v = app.update(now, s, p); }
+  void tap(int x = 200, int y = 200) { app.tap(now, x, y, s); }
+  void settle() { run(DOUBLE_TAP_MS + 40); }
+  void openInvi() { tap(); run(100); tap(); run(40); }
+  bool on(Screen x) const { return v.screen == x; }
+};
+
+static void testNavigation() {
+  { Ui u; CHECK(u.on(Screen::Clock));
+    u.openInvi(); CHECK(u.on(Screen::Calm) && u.app.take() == Cmd::None);
+    u.tap(); u.settle(); CHECK(u.app.take() == Cmd::Talk && u.app.take() == Cmd::None);
+    u.s.session = State::Recording; u.run(20); CHECK(u.on(Screen::Listening));
+    u.tap(); CHECK(u.app.take() == Cmd::Talk);                     // finishes at once, no double tap wait
+    u.s.session = State::Waiting; u.run(20); CHECK(u.on(Screen::Thinking));
+    u.tap(); u.settle(); CHECK(u.app.take() == Cmd::None);         // nothing to do but wait
+    u.s.speaking = true; u.run(20); CHECK(u.on(Screen::Speaking));
+    u.s.session = State::Showing; u.s.canRate = true; u.run(60000); CHECK(u.on(Screen::Speaking));
+    u.s.speaking = false; u.run(20); CHECK(u.on(Screen::Answer));
+    u.tap(100, 460); CHECK(u.app.take() == Cmd::ThumbUp);
+    u.tap(300, 460); CHECK(u.app.take() == Cmd::ThumbDown);
+    u.tap(200, 200); CHECK(u.app.take() == Cmd::Dismiss);
+    u.s.canRate = false; u.tap(100, 460); CHECK(u.app.take() == Cmd::Dismiss);  // an error has no thumbs
+    u.s.session = State::Idle; u.run(20); CHECK(u.on(Screen::Calm));
+    u.run(CALM_TO_CLOCK_MS + 40); CHECK(u.on(Screen::Clock));
+    u.run(CLOCK_TO_SLEEP_MS + 40); CHECK(u.on(Screen::Sleep));
+    u.tap(); u.settle(); CHECK(u.on(Screen::Clock));               // one tap wakes it
+    u.app.hold(u.now); u.run(20); CHECK(u.on(Screen::Sleep));
+    u.openInvi(); CHECK(u.on(Screen::Calm));                       // double tap goes straight to Invi
+    u.app.powerKey(u.now); u.run(20); CHECK(u.on(Screen::Sleep));
+    u.app.powerKey(u.now); u.run(20); CHECK(u.on(Screen::Clock));
+    u.app.button(u.now, u.s); CHECK(u.app.take() == Cmd::Talk); }
+  { Ui u; u.s.online = u.s.wifi = false;                           // away from the iPhone
+    u.app.button(u.now, u.s); u.run(20); CHECK(u.on(Screen::Connecting) && u.app.take() == Cmd::Retry);
+    u.run(CONNECTING_MS + 40); CHECK(u.on(Screen::Offline));
+    u.tap(); u.settle(); CHECK(u.on(Screen::Connecting) && u.app.take() == Cmd::Retry);
+    u.s.online = true; u.run(20); CHECK(u.on(Screen::Calm)); }
+  { Ui u; u.s.online = false; u.s.denied = true;
+    u.openInvi(); CHECK(u.on(Screen::Offline));
+    u.run(STATUS_MS + 40); CHECK(u.on(Screen::Clock)); }
+  { Ui u; u.s.configured = false; u.run(20); CHECK(u.on(Screen::Setup));
+    u.tap(); u.settle(); CHECK(u.on(Screen::Setup) && u.app.take() == Cmd::None);
+    u.app.button(u.now, u.s); u.run(20); CHECK(u.on(Screen::Setup) && u.app.take() == Cmd::None);
+    u.run(120100); CHECK(u.on(Screen::Sleep));
+    u.tap(); u.settle(); CHECK(u.on(Screen::Setup)); }
+}
+
+static void testNoticeScreen() {
+  Ui u; u.run(CLOCK_TO_SLEEP_MS + 40); CHECK(u.on(Screen::Sleep));
+  strcpy(u.s.notice, "servidor_xml"); u.s.noticeSeverity = 2; u.s.noticeSeq = 1; u.run(20);
+  CHECK(u.on(Screen::Clock) && u.v.notice);                         // lights a sleeping screen
+  u.tap(); u.settle(); CHECK(!u.v.notice && u.on(Screen::Clock) && u.app.take() == Cmd::None);
+  u.s.noticeSeq = 2; u.run(20); CHECK(u.v.notice);
+  u.run(14000); CHECK(!u.v.notice);                                 // and leaves by itself
+  u.s.session = State::Recording; u.s.noticeSeq = 3; u.run(20);
+  CHECK(u.on(Screen::Listening) && u.v.notice);                     // never interrupts a conversation
+  u.tap(); CHECK(u.app.take() == Cmd::Talk);
+}
+
+static void testUpdateScreen() {
+  Ui u; u.run(CLOCK_TO_SLEEP_MS + 40);
+  u.s.offer = true; u.run(20); CHECK(u.on(Screen::UpdateOffer));    // asks even with the screen off
+  u.tap(200, 200); u.settle(); CHECK(u.on(Screen::UpdateOffer) && u.app.take() == Cmd::None);  // only the buttons count
+  u.app.button(u.now, u.s); CHECK(u.app.take() == Cmd::None);
+  u.tap(300, 460); CHECK(u.app.take() == Cmd::Install);
+  u.s.installing = true; u.run(20); CHECK(u.on(Screen::Updating));
+  u.tap(); u.app.hold(u.now); u.app.powerKey(u.now); u.app.button(u.now, u.s); u.settle();
+  CHECK(u.on(Screen::Updating) && u.app.take() == Cmd::None);       // nothing interrupts it
+  u.s.installing = false; u.s.offer = false; u.run(20); CHECK(u.on(Screen::Clock));
+
+  Ui w; w.s.offer = true; w.run(20); w.tap(100, 460); w.run(20);
+  CHECK(w.app.take() == Cmd::Later && w.on(Screen::Clock));
+  Ui x; x.s.offer = true; x.run(OFFER_MS + 60);
+  CHECK(x.app.take() == Cmd::Later && !x.on(Screen::UpdateOffer));  // silence never installs
+  Ui y; y.s.session = State::Waiting; y.s.offer = true; y.run(2000); CHECK(y.on(Screen::Thinking));
+  y.s.session = State::Idle; y.run(40); CHECK(y.on(Screen::UpdateOffer));  // waits for the conversation
+}
+
+static void testBattery() {
+  Ui u; u.p.charging = true; u.run(20); CHECK(u.on(Screen::Charging));
+  u.run(CHARGING_MS + 40); CHECK(u.on(Screen::Clock));
+  u.p.charging = false; u.run(20); u.p.percent = LOW_BATTERY; u.run(20); CHECK(u.on(Screen::LowBattery));
+  u.run(STATUS_MS + 40); CHECK(u.on(Screen::Clock));
+  u.p.percent = LOW_BATTERY + 1; u.run(40); u.p.percent = LOW_BATTERY; u.run(40);
+  CHECK(u.on(Screen::Clock));                                        // a flickering gauge warns once
+  Ui v; v.p.percent = -1; v.run(200); CHECK(v.on(Screen::Clock));
+}
+
+static void testMessages() {
+  CHECK(std::string(inPortuguese("connection lost")) == "A conexão caiu. Estou reconectando.");
+  const char* answer = "São 9 horas."; CHECK(inPortuguese(answer) == answer);
+  FakeIo io; uint8_t storage[8200]; Session s(io, storage, sizeof storage);
+  s.report("download failed"); CHECK(s.state() == State::Showing && !s.canRate());
+  s.trigger(); s.trigger(); feedAll(s, GOLDEN_DONE, sizeof GOLDEN_DONE); CHECK(s.canRate());
+}
+
 int main() {
+  testNavigation();
+  testNoticeScreen();
+  testUpdateScreen();
+  testBattery();
+  testMessages();
+  testConnection();
+  testLateAnswerIsDropped();
+  testThumbsOutliveTheVoice();
+  testUpdateDiesWithTheConnection();
+  testVersions();
+  testManifest();
+  testWebSocket();
   testSha256();
   testHelloWithVersion();
   testUpdateHappyPath();

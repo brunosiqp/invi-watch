@@ -82,6 +82,12 @@ class SimulatedWatch:
                 message = frame.payload.decode()
                 raise AccessDenied(message) if "denied" in message else RuntimeError(message)
 
+    async def ping(self, timeout=10):
+        """What the firmware does when idle. Returns once the gateway echoes it."""
+        await self._send(Frame(FrameType.PING))
+        while (await self._next(timeout)).type != FrameType.PING:
+            pass
+
     async def thumbs(self, positive, run_id):
         await self._send(feedback(positive, run_id))
 

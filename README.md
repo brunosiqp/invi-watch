@@ -3,11 +3,10 @@
 An open, self-controlled voice system for the **LILYGO T-Watch Ultra** (ESP32-S3): we own the
 firmware, the protocol and the gateway end to end, with no vendor cloud in the loop.
 
-> Status: everything that does not need the watch works and is tested on a PC: protocol,
-> TLS server, per-person auth, real speech engines, review queue, and the firmware's protocol
-> and conversation logic (built and tested on the host). What has **not** run yet is anything
-> that touches the watch hardware (`WatchIo` in `firmware/src/main.cpp`): the T-Watch Ultra
-> arrives in January 2027.
+> Status: the firmware is written, builds for the T-Watch Ultra and passes every test that can run
+> without the watch, including its own code talking to the real gateway and installing a signed update.
+> It has **not** run on the device yet: [first day with the watch](docs/BRING-UP.md) lists what only
+> the hardware can prove.
 
 | Part | State |
 |---|---|
@@ -15,8 +14,11 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | TLS server, per-person tokens (hashed), limits and timeouts | Done, tested |
 | Simulated watch client, real STT/TTS end to end | Done: about 1.9 s per question with speech only; 8 to 19 s with the real local assistant (the brain dominates) |
 | Review queue with append-only decisions and CLI | Done, tested |
-| Firmware protocol and conversation state machine | Done, host tests only |
-| Firmware hardware layer (mic, speaker, display, Wi-Fi/TLS) | Not started: needs the device |
+| Firmware protocol, conversation, navigation and update logic | Done, host tests |
+| Firmware against the real gateway (TCP and WebSocket, signed update) | Done, `tools/run_e2e_tests.py` |
+| Screens (LVGL) | Done, rendered on a PC with `tools/render_screens.py` |
+| Hardware layer (screen, touch, mic, speaker, Wi-Fi, TLS, updates) | Written, builds; not yet run on the device |
+| Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 
 ## How it works
 
@@ -42,6 +44,8 @@ Docs: [install](docs/INSTALL.md), [updates over the air](docs/UPDATES.md), [with
 ```
 python -m unittest discover -s tests -t .
 python tools/run_firmware_tests.py --cxx g++     # C++ host tests (any C++11 compiler)
+python tools/run_e2e_tests.py --mbedtls ../mbedtls   # the firmware's code against the real gateway
+pio run -d firmware                              # build for the watch
 python tools/make_dev_cert.py certs/             # self-signed certificate the watch will pin
 python -m watchgw.review DATA_DIR list           # review what people taught by voice
 ```

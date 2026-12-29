@@ -3,11 +3,15 @@ implementation must reproduce exactly. Run it after any protocol change.
 """
 
 import hashlib
+import json
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from watchgw.protocol import (Frame, FrameType, encode, feedback, hello, notice, update_offer,
                               update_result)
 from watchgw.updates import signed_message
+from watchgw.websocket import BINARY, PING, build_frame
 
 OUT = Path(__file__).resolve().parent.parent / "firmware" / "test" / "host" / "golden.h"
 
@@ -26,6 +30,7 @@ CASES = {
     "GOLDEN_NOTICE": notice(2, "Disco cheio"),
     "GOLDEN_UPDATE_OFFER": update_offer("1.2.0", len(IMAGE), IMAGE_SHA, "Novo visual"),
     "GOLDEN_UPDATE_ACCEPT": Frame(FrameType.UPDATE_ACCEPT, b"1.2.0"),
+    "GOLDEN_PING": Frame(FrameType.PING),
     "GOLDEN_UPDATE_RESULT_OK": update_result(True, "1.2.0"),
 }
 
@@ -33,6 +38,13 @@ CASES = {
 RAW = {
     "GOLDEN_IMAGE": IMAGE,
     "GOLDEN_SIGNED_MESSAGE": signed_message("1.2.0", len(IMAGE), IMAGE_SHA),
+    # Same shape as tools/release.py writes (json.dumps escapes the accents), with a stand-in signature.
+    "GOLDEN_MANIFEST": json.dumps({"version": "1.2.0", "size": len(IMAGE), "sha256": IMAGE_SHA,
+                                   "signature": "304502", "file": "invi-watch-1.2.0.bin",
+                                   "notes": 'Correção do "microfone" ⌚'}, indent=2).encode(),
+    "GOLDEN_WS_CLIENT_SMALL": build_frame(BINARY, IMAGE, b"\x01\x02\x03\x04"),
+    "GOLDEN_WS_CLIENT_BIG": build_frame(BINARY, b"a" * 300, b"\x01\x02\x03\x04"),
+    "GOLDEN_WS_SERVER": build_frame(BINARY, IMAGE) + build_frame(PING, b"hi") + build_frame(BINARY, b"b" * 300),
 }
 
 

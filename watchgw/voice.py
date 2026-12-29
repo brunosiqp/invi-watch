@@ -76,7 +76,8 @@ class FasterWhisperSTT:
         """`vocabulary`: names and terms the model should expect (product names, acronyms).
         Without it, unknown names get heard as common words."""
         from faster_whisper import WhisperModel
-        self.name = f"faster-whisper-{model}"
+        name = str(model).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]  # a local folder is accepted too
+        self.name = name if name.startswith("faster-whisper") else f"faster-whisper-{name}"
         self.language = language
         self.hotwords = " ".join(vocabulary) or None
         self._model = WhisperModel(model, device="cpu", compute_type="int8",

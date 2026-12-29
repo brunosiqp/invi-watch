@@ -23,7 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from watchgw.updates import parse_version, signed_message
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # works from a plain checkout, as CI runs it
+from watchgw.updates import parse_version, signed_message  # noqa: E402
 
 
 def _crypto():
@@ -77,6 +78,12 @@ def verify(public_key, version, size, sha256_hex, signature):
     public_key.verify(signature, signed_message(version, size, sha256_hex), ec.ECDSA(hashes.SHA256()))
 
 
+def check_key(private_key, header):
+    """A release signed with a key the watches do not know would be refused by every one of them."""
+    if public_key_c_array(private_key.public_key()) not in Path(header).read_text(encoding="utf-8"):
+        sys.exit(f"the signing key does not match {header}: every watch would refuse this release")
+
+
 def pack(firmware, version, private_key, out_dir, notes=""):
     if parse_version(version) is None:
         sys.exit(f"version must look like 1.2.3, got {version!r}")
@@ -108,6 +115,8 @@ def main(argv=None):
     p.add_argument("--key")
     p.add_argument("--notes", default="")
     p.add_argument("--out", default="dist")
+    p.add_argument("--check-key", metavar="HEADER",
+                   help="firmware/include/release_key.h: stop if it is not the public half of the signing key")
     p.add_argument("--github", action="store_true", help="create the GitHub release with the gh CLI")
     args = ap.parse_args(argv)
     if args.cmd == "keygen":
@@ -116,7 +125,10 @@ def main(argv=None):
         print("public key for the firmware (put it in firmware/include/release_key.h):")
         print(c_array)
         return
-    manifest = pack(args.firmware, args.version, load_key(args.key), args.out, args.notes)
+    key = load_key(args.key)
+    if args.check_key:
+        check_key(key, args.check_key)
+    manifest = pack(args.firmware, args.version, key, args.out, args.notes)
     print(f"packed {manifest['file']}  {manifest['size']} bytes  sha256 {manifest['sha256'][:16]}…")
     if args.github:
         out = Path(args.out)
