@@ -7,6 +7,7 @@
 #include "../../lib/watchproto/ws.h"
 #include "../../lib/watchproto/ancs.h"
 #include "../../lib/watchproto/app.h"
+#include "../../lib/watchproto/frames.h"
 #include "../../lib/watchproto/mic.h"
 #include "golden.h"
 
@@ -685,6 +686,37 @@ static void testPictureScreen() {
   u.run(CALM_TO_CLOCK_MS + 40); CHECK(u.on(Screen::Picture));
 }
 
+static void testAnimationAsked() {   // only by a person's touch, and at once
+  Ui u; u.s.picture = true; u.run(20); u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Picture) && u.v.plays == 0);
+  u.tap(); u.run(20); CHECK(u.v.plays == 1); u.settle(); CHECK(u.v.plays == 1);
+  ++u.s.noticeSeq; u.run(20); u.tap(); u.settle(); CHECK(u.v.plays == 1);           // it closed the notice
+  u.app.swipe(u.now); u.tap(); u.settle(); CHECK(u.on(Screen::Clock) && u.v.plays == 1);
+  u.app.hold(u.now); u.run(20); u.tap(); u.settle(); CHECK(u.on(Screen::Picture) && u.v.plays == 2);
+  u.app.hold(u.now); u.run(20); u.app.powerKey(u.now); u.run(20); CHECK(u.v.plays == 3);
+  u.app.hold(u.now); u.run(20); u.app.raise(u.now); u.run(20); CHECK(u.on(Screen::Picture) && u.v.plays == 3);
+}
+
+static void testAnimationFile() {
+  std::vector<uint8_t> good(Animation::HEADER + 2 * Animation::ENTRY + Animation::COLORS + 10, 0);
+  auto put = [](std::vector<uint8_t>& d, size_t at, uint32_t v, int n) { for (int i = 0; i < n; ++i) d[at + i] = (uint8_t)(v >> 8 * i); };
+  memcpy(good.data(), "INVIANI1", 8);
+  put(good, 8, 410, 2); put(good, 10, 502, 2); put(good, 12, 2, 2); put(good, 14, 40, 2);
+  put(good, 16, (uint32_t)(good.size() - Animation::HEADER), 4); put(good, 20, 0x12345678, 4);
+  size_t first = Animation::HEADER, second = first + Animation::ENTRY, data = 2 * Animation::ENTRY;
+  put(good, first + 8, (uint32_t)data, 4); put(good, first + 12, Animation::COLORS, 4);     // nothing changed
+  put(good, first + data + 2, 0xF800, 2);
+  put(good, second, 100, 2); put(good, second + 2, 200, 2); put(good, second + 4, 310, 2); put(good, second + 6, 302, 2);
+  put(good, second + 8, (uint32_t)data, 4); put(good, second + 12, Animation::COLORS + 10, 4);
+  Animation a;
+  CHECK(a.open(good.data(), good.size(), 410, 502) && a.frames == 2 && a.frameMs == 40 && a.crc == 0x12345678 && a.frame(1).color(1) == 0xF800);
+  CHECK(a.frame(1).x == 100 && a.frame(1).h == 302 && a.frame(1).size == 10 && a.frame(1).data == good.data() + good.size() - 10);
+  CHECK(!a.open(good.data(), good.size() - 1, 410, 502) && !a.body && !a.open(good.data(), 10, 410, 502) && !a.open(good.data(), good.size(), 502, 410));
+  // field, value: bad magic, no frames, too many, no time, off the screen, odd, data past the end, and past 32 bits
+  const uint32_t bad[][3] = {{0, 'X', 1}, {12, 0, 2}, {12, 3, 2}, {14, 0, 2}, {(uint32_t)second, 102, 2}, {(uint32_t)second + 6, 304, 2},
+                             {(uint32_t)second + 2, 199, 2}, {(uint32_t)second + 12, Animation::COLORS + 11, 4}, {(uint32_t)second + 12, Animation::COLORS - 1, 4}, {(uint32_t)second + 8, 0xFFFFFFFF, 4}};
+  for (auto& b : bad) { std::vector<uint8_t> d = good; put(d, b[0], b[1], (int)b[2]); CHECK(!a.open(d.data(), d.size(), 410, 502) && !a.body); }
+}
+
 static void testHealth() {
   Health h;
   h.count(10); h.tick(0); CHECK(h.record().steps == 10);       // counts before the clock is right
@@ -757,6 +789,8 @@ int main() {
   testSlidesAndWrist();
   testRedWhenLow();
   testPictureScreen();
+  testAnimationAsked();
+  testAnimationFile();
   testHealth();
   testIphoneNotifications();
   testMicFilter();

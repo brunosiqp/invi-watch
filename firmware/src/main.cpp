@@ -6,6 +6,7 @@
 //   audio.cpp      microphone and speaker
 //   health.cpp     steps and "raise to look"
 //   picture.cpp    the person's own pictures for the idle screen
+//   animation.cpp  their animation, played when the red picture is touched
 //   ble.cpp        Bluetooth pairing with the iPhone and its notifications
 //   settings.cpp   what is stored in flash, and the USB console
 //   lib/watchproto protocol, conversation, updates and navigation, with host tests
@@ -17,6 +18,7 @@
 #include <sys/time.h>
 #include <watchui.h>
 
+#include "animation.h"
 #include "audio.h"
 #include "ble.h"
 #include "device.h"
@@ -38,7 +40,8 @@ static View view;
 static uint32_t loopAt;   // the instant of this turn of the loop: every gesture must use it
 static Snapshot snap;
 static Power power;
-static int pretendPercent;  // a test over the cable: 0 = the real battery
+static int pretendPercent;  // a test over the cable, for two minutes: 0 = the real battery
+static uint32_t pretendUntil, powerNext;
 static lv_indev_t* touch;
 static bool bootPressed, powerPressed, screenOn = true;
 static Presses presses;
@@ -74,15 +77,15 @@ static void readTouch(uint32_t now) {
 }
 
 static void readPower(uint32_t now) {
-  static uint32_t next;
   static bool lit;
   bool woke = screenOn && !lit;      // shows a fresh number, and the right colour
   lit = screenOn;
-  if (!woke && (int32_t)(now - next) < 0) return;
-  next = now + (screenOn ? 5000 : 30000);
+  if (!woke && (int32_t)(now - powerNext) < 0) return;
+  powerNext = now + (screenOn ? 5000 : 30000);
   float percent = instance.getBatteryPercent();
   power.percent = percent >= 0 && percent <= 100 ? (int)percent : -1;
   power.charging = instance.isCharging();
+  if ((int32_t)(now - pretendUntil) >= 0) pretendPercent = 0;
   if (pretendPercent) { power.percent = pretendPercent; power.charging = false; }
 }
 
@@ -125,7 +128,11 @@ bool deviceGesture(const String& name) {
   uint32_t now = loopAt;
   int x, y;
   if (sscanf(name.c_str(), "toque %d %d", &x, &y) == 2) app.tap(now, x, y, snap);
-  else if (sscanf(name.c_str(), "bateria %d", &x) == 1 && x >= 0 && x <= 100) pretendPercent = x;
+  else if (sscanf(name.c_str(), "bateria %d", &x) == 1 && x >= 0 && x <= 100) {
+    pretendPercent = x;
+    pretendUntil = now + 120000;
+    powerNext = now;
+  }
   else if (name == "lateral") app.swipe(now);
   else if (name == "baixo") app.swipeAway(now);
   else if (name == "segurar") app.hold(now);
@@ -158,6 +165,18 @@ static UiClock readClock(uint32_t now) {
   }
   c = {true, t.tm_hour, t.tm_min, t.tm_sec, t.tm_mday, t.tm_mon, t.tm_wday};
   return c;
+}
+
+// The animation belongs to the red picture. True = it has the screen now, and nothing else may be drawn.
+static bool animate(uint32_t now) {
+  static uint32_t played;
+  static bool before;
+  bool there = view.screen == Screen::Picture && view.low && !view.notice && pictureOn(PICTURE_LOW);
+  if (view.plays != played) { played = view.plays; if (there) animationStart(now); }
+  if (!there) animationStop();
+  bool playing = animationTurn(now);
+  if (before && !playing) lv_obj_invalidate(lv_screen_active());   // back to the still picture, with the hour
+  return before = playing;
 }
 
 static void screenPower(bool on) {
@@ -226,6 +245,7 @@ void setup() {
 
   uiBegin();
   uiPictures(pictureLoad(PICTURE_USUAL), pictureLoad(PICTURE_LOW));
+  animationBegin();
   uiUpdate(View(), snap, power, UiClock(), millis(), 0, FIRMWARE_VERSION);
   lv_refr_now(nullptr);
   instance.setBrightness(BRIGHTNESS);
@@ -264,9 +284,10 @@ void loop() {
 
   if (view.screen != Screen::Sleep) screenPower(true);
   feel(view.screen);
-  uiUpdate(view, snap, power, readClock(now), now, audioLevel(), FIRMWARE_VERSION);
+  bool playing = animate(now);
+  if (!playing) uiUpdate(view, snap, power, readClock(now), now, audioLevel(), FIRMWARE_VERSION);
   lv_timer_handler();
   if (view.screen == Screen::Sleep) screenPower(false);
   mark(5);
-  delay(screenOn ? 5 : 40);
+  delay(playing ? 1 : screenOn ? 5 : 40);
 }

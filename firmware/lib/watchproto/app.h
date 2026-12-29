@@ -57,6 +57,7 @@ struct View {
   Screen screen = Screen::Boot;
   bool notice = false;       // draw the notice over the screen
   bool low = false;          // little battery: the watch turns red
+  uint32_t plays = 0;        // grows when a person's touch asks for the picture's animation
 };
 
 constexpr uint32_t DOUBLE_TAP_MS = 300;
@@ -144,6 +145,7 @@ class App {
   void tap(uint32_t now, int x, int y, const Snapshot& s) {
     lastAct_ = now;
     if (noticeOn_ && !busy(screen_)) { noticeOn_ = false; return; }  // the first tap closes the alert
+    if (screen_ == Screen::Picture) ++plays_;                         // at once: it does not wait for a second tap
     switch (screen_) {
       case Screen::Listening: pending_ = Cmd::Talk; return;          // "I am done talking"
       case Screen::Speaking: pending_ = Cmd::Dismiss; return;
@@ -203,7 +205,7 @@ class App {
   // Power button, short press: screen on / off.
   void powerKey(uint32_t now) {
     lastAct_ = now;
-    if (screen_ == Screen::Sleep) go(home(), now);
+    if (screen_ == Screen::Sleep) wake(now);
     else if (idle(screen_)) go(Screen::Sleep, now);
   }
 
@@ -232,9 +234,10 @@ class App {
     since_ = lastAct_ = now;
   }
   void hold(Screen s, uint32_t now) { go(s, now); lastAct_ = now; }
+  void wake(uint32_t now) { go(home(), now); if (screen_ == Screen::Picture) ++plays_; }
   View view() const {
     View v;
-    v.screen = screen_; v.notice = noticeOn_; v.low = low_;
+    v.screen = screen_; v.notice = noticeOn_; v.low = low_; v.plays = plays_;
     return v;
   }
 
@@ -259,7 +262,7 @@ class App {
   void single(uint32_t now, const Snapshot& s) {
     if (screen_ == Screen::Calm) talk(now, s);
     else if (screen_ == Screen::Offline) retry(now, s);
-    else if (screen_ == Screen::Sleep) go(home(), now);
+    else if (screen_ == Screen::Sleep) wake(now);
     else if (screen_ != Screen::Setup && screen_ != Screen::Clock && idle(screen_)) go(home(), now);
   }
 
@@ -267,7 +270,7 @@ class App {
   Cmd pending_ = Cmd::None;
   bool started_ = false, tapPending_ = false, noticeOn_ = false, offerShown_ = false;
   bool wasCharging_ = false, wasLow_ = false, picture_ = false, low_ = false;
-  uint32_t bootAt_ = 0, since_ = 0, lastAct_ = 0, tapAt_ = 0, noticeUntil_ = 0, noticeSeen_ = 0;
+  uint32_t bootAt_ = 0, since_ = 0, lastAct_ = 0, tapAt_ = 0, noticeUntil_ = 0, noticeSeen_ = 0, plays_ = 0;
 };
 
 // The gateway and the state machine speak English; the wrist speaks Portuguese.

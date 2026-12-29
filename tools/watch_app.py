@@ -408,9 +408,16 @@ class App:
 
     def remove_picture(self):
         def action(flasher):
-            flasher.write([(wf.PICTURE, wf.blank(0x1000)), (wf.PICTURE_LOW, wf.blank(0x1000))])
+            flasher.write([(wf.PICTURE, wf.blank(0x1000)), (wf.PICTURE_LOW, wf.blank(0x1000)), (wf.ANIMATION, wf.blank(0x1000))])
             self.link.wait_back()
         self.flash("Tirando as imagens", action, "A tela da hora voltou ao normal.")
+
+    def show_red(self):
+        def job():
+            self.link.console.command("gesto bateria 15")
+            if self.link.console.command("tela")[-1] == "tela=apagada":
+                self.link.console.command("gesto liga")
+        self.do("Fingindo pouca bateria", job, lambda _: "O relógio fica vermelho por 2 minutos. Toque nele e olhe.")
 
     def send_message(self):
         text = " ".join(self.message.get().split())
@@ -766,6 +773,7 @@ class App:
         self.button(row, "Pôr uma imagem", self.put_picture, need="picture").pack(side="left")
         self.button(row, "Para pouca bateria", lambda: self.put_picture(low=True), need="has_picture").pack(side="left", padx=10)
         self.button(row, "Tirar", self.remove_picture, need="has_picture").pack(side="left")
+        self.button(row, "Ver em vermelho", self.show_red, need="picture").pack(side="left", padx=10)
         self.label(p, "A hora fica em cima da imagem. Sem toque, a tela apaga em 2 minutos.", MUTED, 9).grid(
             row=5, column=1, columnspan=2, sticky="w", padx=16, pady=4)
         self.button(p, "Reiniciar o relógio", lambda: self.do("Reiniciando", self.restart, lambda _: "O relógio voltou.")

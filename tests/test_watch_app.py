@@ -297,6 +297,37 @@ class PictureTest(unittest.TestCase):
         with self.assertRaises(wf.FlashError):
             wf.pack_picture(b"123")
 
+    def test_animation_as_the_firmware_reads_it(self):
+        w, h = wf.SCREEN
+        frames = [((0, 0, w, h), [(0, 0, 0)], bytes(w * h)), ((50, 100, 12, 6), [(0, 0, 0), (255, 0, 0)], b"\1" * 72), ((0, 0, 0, 0), [], b"")]
+        data = wf.pack_animation(frames, 40)
+        magic, width, height, count, ms, size, crc = struct.unpack("<8s4H2I", data[:24])
+        body = data[24:]
+        self.assertEqual((magic, width, height, count, ms), (b"INVIANI1", w, h, 3, 40))
+        self.assertEqual((size, crc), (len(body), zlib.crc32(body)))
+        for i, (box, colors, pixels) in enumerate(frames):
+            *place, at, length = struct.unpack("<4H2I", body[i * 16:i * 16 + 16])
+            self.assertEqual(tuple(place), box)
+            self.assertEqual(struct.unpack("<2H", body[at:at + 4]), (0, 0xF800 if i == 1 else 0))
+            self.assertEqual(zlib.decompress(body[at + 512:at + length], -12), pixels)
+        self.assertLessEqual(wf.PICTURE_LOW + 16 + w * h * 2, wf.ANIMATION)
+        self.assertEqual(wf.ANIMATION + wf.ANIMATION_SIZE, 0xFF0000)
+        for wrong in (((0, 0, 2, 2), [], b"123"), ((1, 0, 2, 2), [], b"1234"), ((w, 0, 2, 2), [], b"1234")):
+            with self.assertRaises(wf.FlashError):
+                wf.pack_animation([wrong], 40)
+
+    def test_animation_holds_only_what_changed(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("sem Pillow")
+        first = Image.new("RGB", wf.SCREEN)
+        second = first.copy()
+        second.putpixel((51, 101), (255, 0, 0))
+        second.putpixel((60, 104), (255, 0, 0))
+        body = wf.animation([first, second, second], 40)[24:]
+        self.assertEqual([struct.unpack("<4H", body[i * 16:i * 16 + 8]) for i in range(3)], [(0, 0, *wf.SCREEN), (50, 100, 12, 6), (0, 0, 0, 0)])
+
     def test_the_whole_picture_fits_without_stretching(self):
         try:
             from PIL import Image

@@ -15,6 +15,6 @@ const Stall* deviceStalls();                       // six parts of the UI loop
 void deviceVibrate();
 const char* deviceScreen();                        // what is showing, for the tests over the cable
 // "toque X Y", "lateral", "baixo", "segurar", "lado" (side button), "liga" (power button) or
-// "bateria N", which pretends a charge until "bateria 0".
+// "bateria N", which pretends a charge for two minutes or until "bateria 0".
 bool deviceGesture(const String& name);
 void deviceShowColors();                           // about 4 s: red, green, blue, white, black

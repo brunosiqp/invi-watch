@@ -36,6 +36,8 @@ NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x600000
 
 # A partição "spare", que uma atualização não toca: a imagem da tela parada e a de pouca bateria.
 PICTURE, PICTURE_LOW, SCREEN = 0xC10000, 0xC80000, (410, 502)
+# E a animação que toca sobre a de pouca bateria: vai até o fim da partição.
+ANIMATION, ANIMATION_SIZE = 0xCF0000, 0x300000
 
 
 class FlashError(Exception):
@@ -126,6 +128,51 @@ def pack_picture(rgb):
     return struct.pack("<8sHHI", b"INVIPIC1", *SCREEN, zlib.crc32(pixels)) + pixels
 
 
+def fit(image):
+    """A imagem inteira, sem deformar, no meio de uma tela preta."""
+    from PIL import Image, ImageOps
+    image = ImageOps.contain(image, SCREEN, Image.Resampling.LANCZOS)
+    sheet = Image.new("RGB", SCREEN)
+    sheet.paste(image, ((SCREEN[0] - image.width) // 2, (SCREEN[1] - image.height) // 2))
+    return sheet
+
+
+def pack_animation(frames, ms):
+    """O formato que firmware/lib/watchproto/frames.h lê. Cada quadro: (x, y, largura, altura), cores, um byte por ponto."""
+    table, data, start = b"", b"", 16 * len(frames)
+    for (x, y, w, h), colors, pixels in frames:
+        if len(pixels) != w * h or len(colors) > 256 or (x | y | w | h) & 1 or x + w > SCREEN[0] or y + h > SCREEN[1]:
+            raise FlashError("um quadro da animação não cabe na tela")
+        squeeze = zlib.compressobj(9, zlib.DEFLATED, -12, 9)       # 4 KB de janela: cabe na memória rápida do relógio
+        packed = struct.pack("<256H", *[(r >> 3) << 11 | (g >> 2) << 5 | b >> 3 for r, g, b in colors], *[0] * (256 - len(colors)))
+        packed += squeeze.compress(pixels) + squeeze.flush()
+        table += struct.pack("<4H2I", x, y, w, h, start + len(data), len(packed))
+        data += packed
+    body = table + data
+    whole = struct.pack("<8s4H2I", b"INVIANI1", *SCREEN, len(frames), ms, len(body), zlib.crc32(body)) + body
+    if len(whole) > ANIMATION_SIZE:
+        raise FlashError("a animação é grande demais: use menos quadros")
+    return whole
+
+
+def animation(images, ms):
+    """Imagens do tamanho da tela, uma por quadro. De cada uma vai só o que mudou, nas 256 cores que melhor servem a ela."""
+    from PIL import Image, ImageChops
+    frames, before = [], None
+    for image in images:
+        box = ImageChops.difference(before, image).getbbox() if before else (0, 0, *SCREEN)   # a primeira cobre tudo
+        x, y, right, bottom = box or (0, 0, 0, 0)
+        x, y, right, bottom = x & ~1, y & ~1, right + 1 & ~1, bottom + 1 & ~1                  # a tela só aceita pares
+        colors, pixels = [], b""
+        if box:
+            part = image.crop((x, y, right, bottom)).quantize(256, method=Image.Quantize.MEDIANCUT, kmeans=2, dither=Image.Dither.NONE)
+            flat, pixels = part.getpalette(), part.tobytes()
+            colors = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)][:256]
+        frames.append(((x, y, right - x, bottom - y), colors, pixels))
+        before = image
+    return pack_animation(frames, ms)
+
+
 def picture(path):
     """Uma imagem da pessoa, inteira e sem deformar, no meio da tela preta."""
     try:
@@ -134,11 +181,9 @@ def picture(path):
         raise FlashError("falta o Pillow: pip install pillow") from None
     try:
         with Image.open(path) as image:
-            image = ImageOps.contain(ImageOps.exif_transpose(image).convert("RGB"), SCREEN, Image.Resampling.LANCZOS)
+            sheet = fit(ImageOps.exif_transpose(image).convert("RGB"))
     except (OSError, Image.DecompressionBombError):
         raise FlashError("não consegui abrir essa imagem") from None
-    sheet = Image.new("RGB", SCREEN)
-    sheet.paste(image, ((SCREEN[0] - image.width) // 2, (SCREEN[1] - image.height) // 2))
     return pack_picture(sheet.tobytes())
 
 
