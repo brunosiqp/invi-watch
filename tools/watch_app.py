@@ -61,6 +61,7 @@ class DemoWatch:
         elif cmd == "microfone":
             pcm = b"".join(struct.pack("<h", int(9000 * math.sin(i / 6))) for i in range(48000))
             self.out += ["pcm " + base64.b64encode(pcm[i:i + 48]).decode() for i in range(0, len(pcm), 48)]
+            self.out.append(f"gravado {len(pcm)}")
         elif cmd not in ("assinatura", "tom", "atualizar", "hora", "aviso", "reiniciar", "apagar"):
             self.out.append("erro: comando ou valor invalido")
             return

@@ -6,6 +6,7 @@
 #include "../../lib/watchproto/session.h"
 #include "../../lib/watchproto/ws.h"
 #include "../../lib/watchproto/app.h"
+#include "../../lib/watchproto/mic.h"
 #include "golden.h"
 
 using namespace watch;
@@ -584,7 +585,32 @@ static void testMessages() {
   s.trigger(); s.trigger(); feedAll(s, GOLDEN_DONE, sizeof GOLDEN_DONE); CHECK(s.canRate());
 }
 
+static void testMicFilter() {
+  // A quiet voice (300) on the real offset (600), in two reads, at 40 dB: the offset alone used to clip.
+  for (float db : {0.f, 20.f, 40.f}) {
+    MicFilter f;
+    f.setGain(db);
+    std::vector<int16_t> s(16000);
+    for (size_t i = 0; i < s.size(); ++i) s[i] = (int16_t)(600 + 300 * sinf(2 * 3.14159265f * 500 * i / 16000));
+    f.run(s.data(), 1600);
+    f.run(s.data() + 1600, s.size() - 1600);
+    f.run(s.data(), 0);
+    double sum = 0;
+    int top = 0, first = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+      sum += s[i];
+      if (abs(s[i]) > top) top = abs(s[i]);
+      if (i < 160 && abs(s[i]) > first) first = abs(s[i]);
+    }
+    float factor = powf(10, db / 20), expected = 300 * factor > 32767 ? 32767 : 300 * factor;
+    CHECK(fabs(sum / s.size()) < 10 * factor);
+    CHECK(top > expected * 0.9f && top <= expected * 1.1f + 1);
+    CHECK(first <= expected * 1.2f + 1);  // no click at the start
+  }
+}
+
 int main() {
+  testMicFilter();
   testNavigation();
   testNoticeScreen();
   testUpdateScreen();

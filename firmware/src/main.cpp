@@ -144,6 +144,7 @@ static void feel(Screen screen) {
 
 void setup() {
   Serial.setRxBufferSize(4096);      // a pinned certificate arrives as one long line
+  Serial.setTxBufferSize(4096);      // the default 256 bytes lose text in the longer answers
   Serial.begin(115200);
   settingsLoad();
 

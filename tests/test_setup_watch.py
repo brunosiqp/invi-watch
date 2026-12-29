@@ -28,6 +28,7 @@ class FakeWatch:
             self.stored[key] = bytes.fromhex(value).decode()
         elif cmd == "microfone":
             self.out += ["pcm " + base64.b64encode(self.pcm[i:i + 48]).decode() for i in range(0, len(self.pcm), 48)]
+            self.out.append(f"gravado {len(self.pcm)}")
         elif cmd == "info":
             self.out += ["versao=0.1.0", "wifi=sim 172.20.10.2 -50 dBm", "ruido"]
         elif cmd not in ("assinatura", "tom"):
@@ -101,6 +102,33 @@ class SetupWatchTest(unittest.TestCase):
             self.assertEqual(out.stat().st_size, 44 + len(loud))
             self.assertFalse(sw.bench(sw.Console(FakeWatch(pcm=bytes(3200))), out, lambda _: "s"))
             self.assertFalse(sw.bench(sw.Console(FakeWatch(pcm=loud)), out, lambda _: "n"))
+
+    def test_reads_in_blocks_and_never_tears_a_line(self):
+        class Port:
+            blocks, sizes = [b"um\ndo", b"", b"is\ntr\xc3", b"\xaas\n"], []
+
+            @property
+            def in_waiting(self):
+                return len(self.blocks[0]) if self.blocks else 0
+
+            def read(self, size):
+                self.sizes.append(size)
+                return self.blocks.pop(0) if self.blocks else b""
+        port = Port()
+        lines = sw.LinePort(port)
+        self.assertEqual([lines.readline() for _ in range(5)],
+                         [b"um\n", b"", b"dois\n", "três\n".encode(), b""])   # b"" = the port timed out
+        self.assertEqual(port.sizes[0], 5)                                    # the whole block, not a byte
+
+    def test_a_recording_cut_on_the_way_is_not_blamed_on_the_microphone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for damage in (lambda out: out.__setitem__(3, out[3][:40]), lambda out: out.pop(3),
+                           lambda out: out.__setitem__(3, out[3][:9] + out[3][20:])):
+                watch = FakeWatch(pcm=bytes(4800))
+                write = watch.write
+                watch.write = lambda data: (write(data), damage(watch.out))
+                with self.assertRaisesRegex(sw.WatchError, "incompleta"):
+                    sw.record(sw.Console(watch), Path(tmp) / "m.wav")
 
     def test_info_and_refusal(self):
         console = sw.Console(FakeWatch())

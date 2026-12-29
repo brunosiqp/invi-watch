@@ -33,6 +33,30 @@ class WatchError(Exception):
     pass
 
 
+class LinePort:
+    """Lê a porta serial em blocos. O readline do pyserial lê um byte por vez, e a fila de 4 KB do Windows
+    transborda no meio de uma resposta longa (a gravação do microfone)."""
+
+    def __init__(self, port):
+        self.port, self.pending = port, b""
+
+    def readline(self):
+        """Uma linha inteira, ou b"" se o tempo da porta acabou; o pedaço que já veio fica para a próxima."""
+        while b"\n" not in self.pending:
+            data = self.port.read(max(self.port.in_waiting, 1))
+            if not data:
+                return b""
+            self.pending += data
+        line, _, self.pending = self.pending.partition(b"\n")
+        return line + b"\n"
+
+    def write(self, data):
+        return self.port.write(data)
+
+    def close(self):
+        self.port.close()
+
+
 class Console:
     """Fala com firmware/src/settings.cpp: uma linha por comando, resposta terminada em ok ou erro."""
 
@@ -82,7 +106,7 @@ def open_port(name=None):
         name = found[0]
     port = serial.Serial(name, 115200, timeout=0.5)
     port.reset_input_buffer()
-    return port
+    return LinePort(port)
 
 
 def parse_url(url):
@@ -152,8 +176,13 @@ def setup_gateway(console, args, secret=getpass.getpass):
 
 def record(console, out):
     """Grava 3 segundos do microfone do relógio em `out`. Devolve (pico em %, veredito)."""
-    pcm = b"".join(base64.b64decode(line[4:]) for line in console.command("microfone", timeout=60)
-                   if line.startswith("pcm "))
+    lines = console.command("microfone", timeout=60)
+    try:
+        pcm = b"".join(base64.b64decode(line[4:], validate=True) for line in lines if line.startswith("pcm "))
+    except ValueError:
+        pcm = None
+    if pcm is None or f"gravado {len(pcm)}" not in lines:
+        raise WatchError("a gravação chegou incompleta pelo USB. Tente de novo; se repetir, troque o cabo ou a porta.")
     samples = array.array("h", pcm)
     peak = max((abs(s) for s in samples), default=0)
     with wave.open(str(out), "wb") as w:

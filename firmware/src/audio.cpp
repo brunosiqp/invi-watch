@@ -3,6 +3,7 @@
 #include <LilyGoLib.h>
 #include <freertos/idf_additions.h>
 #include <freertos/stream_buffer.h>
+#include <mic.h>
 #include <ws.h>
 
 #include "settings.h"
@@ -11,6 +12,7 @@ constexpr size_t RATE = 16000, QUEUE_BYTES = RATE * 2 * 20;  // 20 s; answers ar
 static StreamBufferHandle_t queue;
 static volatile bool active, discard;
 static volatile float level;
+static watch::MicFilter mic;
 
 static float loudness(const int16_t* s, size_t n) {
   if (!n) return 0;
@@ -52,7 +54,8 @@ static void player(void*) {
 }
 
 void audioBegin() {
-  instance.getAudioInput()->setMicGain(settings.micGain);
+  instance.getAudioInput()->setMicGain(0);  // the gain is ours, applied after the offset is gone
+  mic.setGain(settings.micGain);
   queue = xStreamBufferCreateWithCaps(QUEUE_BYTES, 2, MALLOC_CAP_SPIRAM);
   assert(queue);
   xTaskCreatePinnedToCore(player, "player", 6144, nullptr, 6, nullptr, 1);
@@ -61,6 +64,7 @@ void audioBegin() {
 size_t audioReadMic(uint8_t* pcm, size_t maxBytes) {
   int got = instance.getAudioInput()->read(pcm, maxBytes & ~(size_t)1);
   if (got <= 0) return 0;
+  mic.run((int16_t*)pcm, got / 2);
   level = loudness((const int16_t*)pcm, got / 2);
   return (size_t)got;
 }
@@ -97,10 +101,12 @@ bool audioTestMic(Print& out) {
   while (have < TOTAL && millis() - start < 6000) have += audioReadMic(pcm + have, min<size_t>(3200, TOTAL - have));
   char line[69];
   for (size_t i = 0; i < have; i += 48) {
+    // The core throws queued bytes away when it takes a hiccup for an unplugged cable: never leave it short of room.
+    for (uint32_t since = millis(); out.availableForWrite() < 128 && millis() - since < 2000;) delay(1);
     watch::base64(pcm + i, min<size_t>(48, have - i), line);
-    out.print("pcm ");
-    out.println(line);
+    out.printf("pcm %s\n", line);
   }
+  out.printf("gravado %u\n", (unsigned)have);  // the computer checks that everything arrived
   free(pcm);
   return have == TOTAL;
 }
