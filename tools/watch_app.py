@@ -33,7 +33,7 @@ from watchgw.updates import parse_version  # noqa: E402
 
 BACKUP = ROOT / "fabrica-t-watch-ultra.bin"
 BG, PANEL, LINE, INK, MUTED, GREEN, GOLD, RED = ("#04070b", "#0b1118", "#1b2733", "#e6f1f7", "#8aa0b0",
-                                                 "#39ff8c", "#ffc45a", "#ff6b6b")
+                                                 "#16c60c", "#ffc45a", "#ff6b6b")
 POLL_MS = 4000
 
 
@@ -603,8 +603,8 @@ class App:
     def button(self, parent, text, command, need="ours", main=False):
         b = tk.Button(parent, text=text, command=command, relief="flat", bd=0, padx=16, pady=8, cursor="hand2",
                       font=("Segoe UI Semibold", 10), bg=GREEN if main else LINE, fg=BG if main else INK,
-                      activebackground="#8dffbf" if main else "#28394a", activeforeground=BG if main else INK,
-                      disabledforeground="#51616f" if not main else "#1c5a39")
+                      activebackground="#61e058" if main else "#28394a", activeforeground=BG if main else INK,
+                      disabledforeground="#51616f" if not main else "#0c5207")
         self.buttons.append((b, need))
         return b
 
@@ -623,7 +623,7 @@ class App:
         value = tk.IntVar()
         self.label(box, "", INK, 11, width=4, textvariable=value).pack(side="right", padx=(12, 0))
         tk.Scale(box, from_=low, to=high, orient="horizontal", variable=value, showvalue=False, bg=GREEN, troughcolor=LINE,
-                 activebackground="#8dffbf", highlightthickness=0, bd=0, width=12, sliderlength=22, sliderrelief="flat"
+                 activebackground="#61e058", highlightthickness=0, bd=0, width=12, sliderlength=22, sliderrelief="flat"
                  ).pack(side="left", fill="x", expand=True)
         self.button(parent, "Aplicar", action).grid(row=row, column=2, sticky="ew", pady=pady)
         return value

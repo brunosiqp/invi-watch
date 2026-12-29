@@ -21,8 +21,9 @@ LV_FONT_DECLARE(ui_font_icons);
 namespace {
 
 constexpr int W = watch::SCREEN_W, H = watch::SCREEN_H, CX = W / 2;
-const lv_color_t GREEN = LV_COLOR_MAKE(57, 255, 140), PALE = LV_COLOR_MAKE(212, 255, 230),
-                 DIM = LV_COLOR_MAKE(38, 150, 86), FAINT = LV_COLOR_MAKE(16, 62, 36);
+// The green of `color a` in the Windows console, and lighter and darker steps of it.
+const lv_color_t GREEN = LV_COLOR_MAKE(22, 198, 12), PALE = LV_COLOR_MAKE(150, 240, 140),
+                 DIM = LV_COLOR_MAKE(17, 140, 10), FAINT = LV_COLOR_MAKE(8, 62, 5);
 
 // ---- The core: two geodesic spheres and two orbiting rings, drawn as plain lines.
 struct Vec { float x, y, z; };

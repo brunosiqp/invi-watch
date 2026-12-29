@@ -17,8 +17,8 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | Firmware protocol, conversation, navigation and update logic | Done, host tests |
 | Firmware against the real gateway (TCP and WebSocket, signed update) | Done, `tools/run_e2e_tests.py` |
 | Screens (LVGL) | Done, rendered on a PC with `tools/render_screens.py` |
-| Hardware layer (screen, touch, mic, speaker, Wi-Fi, TLS, updates) | Screen, touch, mic and speaker approved on the device; Wi-Fi, TLS and updates pending |
-| iPhone notifications over Bluetooth, paired with a six-digit code | Written; pairing with an iPhone pending |
+| Hardware layer (screen, touch, mic, speaker, Wi-Fi, TLS, updates) | Screen, touch, mic, speaker, Wi-Fi and TLS to a public site work on the device; gateway and updates pending |
+| iPhone notifications over Bluetooth, paired with a six-digit code | Paired with an iPhone 16e on the device |
 | Desktop program: status, settings, tests and updates over USB (`tools/watch_app.py`) | Done, used with the real watch |
 | Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 

@@ -57,4 +57,4 @@ também aceita TLS direto com o certificado do gateway fixado ([INSTALL.md](INST
 
 ## Ainda a medir no aparelho
 
-Pareamento no iOS atual, alcance do hotspot, tempo de reconexão quando o iPhone dorme e o gasto de bateria dos dois.
+Alcance do hotspot, tempo de reconexão quando o iPhone dorme e o gasto de bateria dos dois.

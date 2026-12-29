@@ -9,7 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@200;300;400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout: o relógio à esquerda, painel de controle e registro de eventos à direita. Fundo escuro de propósito: é uma tela AMOLED. */
-:root { --bg:#04070b; --panel:#0b1118; --line:#1b2733; --ink:#e6f1f7; --muted:#8aa0b0; --cy:#39ff8c; --gold:#ffc45a;
+:root { --bg:#04070b; --panel:#0b1118; --line:#1b2733; --ink:#e6f1f7; --muted:#8aa0b0; --cy:#16c60c; --gold:#ffc45a;
   --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace; --sans:"IBM Plex Sans",system-ui,"Segoe UI",sans-serif; color-scheme:dark; }
 * { box-sizing:border-box; }
 body { margin:0; background:radial-gradient(1200px 700px at 30% 0%, #0a1622 0%, var(--bg) 60%); color:var(--ink); font:16px/1.5 var(--sans); min-height:100vh; }
@@ -34,11 +34,11 @@ aside { display:grid; gap:16px; }
 button { font:500 13px var(--mono); color:var(--ink); background:#101a24; border:1px solid #284055; border-radius:8px; padding:8px 12px; cursor:pointer; min-height:40px; }
 button:hover { border-color:var(--cy); }
 button:focus-visible { outline:2px solid var(--cy); outline-offset:2px; }
-button[aria-pressed="true"] { background:#0f4a2c; border-color:var(--cy); }
+button[aria-pressed="true"] { background:#0a3d06; border-color:var(--cy); }
 label.opt { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--muted); min-height:32px; }
 .state { font:500 14px var(--mono); }
 .state b { color:var(--cy); font-weight:500; }
-pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#8dffbd; min-height:9.6em; white-space:pre-wrap; }
+pre#log { margin:0; font:400 12px/1.6 var(--mono); color:#61e058; min-height:9.6em; white-space:pre-wrap; }
 .note { font-size:13px; color:var(--muted); margin:0; }
 .note b { color:var(--gold); font-weight:500; }
 .mapt { width:100%; border-collapse:collapse; font-size:13px; }
@@ -115,9 +115,9 @@ const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 ctx.scale(2, 2);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const MOTION = reduce ? 0.3 : 1;
-const G = [57, 255, 140];
+const G = [22, 198, 12];
 const PAL = { clock: G, listen: G, think: G, speak: G, gold: G };
-const SHC = [[170, 255, 210], [57, 255, 140], [40, 225, 115]];     // tons de verde das três camadas, de dentro para fora
+const SHC = [[150, 240, 140], [22, 198, 12], [18, 165, 10]];     // tons de verde das três camadas, de dentro para fora
 const WORDS = [["PDA","painel","alertas","jobs"], ["manual","docs","guia","versão"], ["tabelas","bancos","dados","SQL"], ["tratativa","ticket","prazo","SLA"], ["equipe","pessoas","cargo","turno"]];
 const KN = ["pda", "docs", "bancos", "tratativas", "pessoas"];
 const rgba = (c, a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
@@ -542,7 +542,7 @@ function drawClock() {
   /* A hora é a protagonista. Uma linha de data, um ponto de "Invi pronto" e a bateria bem discreta. */
   const d = new Date(), p = n => String(n).padStart(2, "0"), s = d.getSeconds() + d.getMilliseconds() / 1000;
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-  ctx.shadowColor = rgba(col, .7); ctx.shadowBlur = 22; ctx.fillStyle = "#8dffbd"; ctx.font = `200 104px ${MONO}`;
+  ctx.shadowColor = rgba(col, .7); ctx.shadowBlur = 22; ctx.fillStyle = "#61e058"; ctx.font = `200 104px ${MONO}`;
   const colon = Math.floor(s) % 2 === 0 ? ":" : " ";
   ctx.fillText(p(d.getHours()) + colon + p(d.getMinutes()), CX, CY + 22); ctx.shadowBlur = 0;
   ctx.letterSpacing = "5px"; ctx.fillStyle = rgba(col, .8); ctx.font = `400 13px ${MONO}`;
@@ -577,7 +577,7 @@ function drawStatus(t, el) {
     small("tentando de novo em " + (8 - Math.floor(el) % 8) + " s", CY + 86); small("toque para tentar agora", CY + 106, .4);
   } else {
     const low = S === "lowbat", b = Math.round(statBatt(t)), R = 74;
-    ctx.lineCap = "round"; ctx.lineWidth = 6; ctx.strokeStyle = "rgba(57,255,140,.14)"; ctx.beginPath(); ctx.arc(CX, CY - 8, R, 0, 6.3); ctx.stroke();
+    ctx.lineCap = "round"; ctx.lineWidth = 6; ctx.strokeStyle = "rgba(22,198,12,.14)"; ctx.beginPath(); ctx.arc(CX, CY - 8, R, 0, 6.3); ctx.stroke();
     ctx.shadowColor = rgba(col, .9); ctx.shadowBlur = low ? 6 + 6 * Math.sin(t * 5) : 12; ctx.strokeStyle = rgba(col, low ? .6 + .35 * Math.sin(t * 5) : 1);
     ctx.beginPath(); ctx.arc(CX, CY - 8, R, -Math.PI / 2, -Math.PI / 2 + b / 100 * 6.2832); ctx.stroke(); ctx.shadowBlur = 0;
     glow(col, 1, 14); ctx.font = `200 54px ${MONO}`; ctx.fillText(b + "%", CX, CY + 8); ctx.shadowBlur = 0;
@@ -591,7 +591,7 @@ function drawUpdate(t) {
   ctx.fillStyle = sh; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.font = `500 14px ${MONO}`;
   const X = 52, line = (txt, y, a = 1, bright = false) => {
-    ctx.shadowColor = "rgba(57,255,140,.95)"; ctx.shadowBlur = 9; ctx.fillStyle = bright ? `rgba(180,255,210,${a})` : `rgba(57,255,140,${a})`; ctx.fillText(txt, X, y); ctx.shadowBlur = 0;
+    ctx.shadowColor = "rgba(22,198,12,.95)"; ctx.shadowBlur = 9; ctx.fillStyle = bright ? `rgba(150,240,140,${a})` : `rgba(22,198,12,${a})`; ctx.fillText(txt, X, y); ctx.shadowBlur = 0;
   };
   const age = t - S0;
   if (upd.phase === "boot") {
@@ -610,10 +610,10 @@ function drawUpdate(t) {
   } else {
     const pct = upd.phase === "load" ? Math.round(upd.p * 100) : 100;
     line(upd.phase === "load" ? "$ baixando… " + pct + "%" : "$ conferindo assinatura…" + caret, 286);
-    ctx.strokeStyle = "rgba(57,255,140,.25)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, 306); ctx.lineTo(W - X, 306); ctx.stroke();
-    ctx.shadowColor = "rgba(57,255,140,.95)"; ctx.shadowBlur = 8; ctx.strokeStyle = "rgb(57,255,140)"; ctx.beginPath(); ctx.moveTo(X, 306); ctx.lineTo(X + (W - 2 * X) * (upd.phase === "load" ? upd.p : 1), 306); ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(22,198,12,.25)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, 306); ctx.lineTo(W - X, 306); ctx.stroke();
+    ctx.shadowColor = "rgba(22,198,12,.95)"; ctx.shadowBlur = 8; ctx.strokeStyle = "rgb(22,198,12)"; ctx.beginPath(); ctx.moveTo(X, 306); ctx.lineTo(X + (W - 2 * X) * (upd.phase === "load" ? upd.p : 1), 306); ctx.stroke(); ctx.shadowBlur = 0;
     ctx.font = `400 10px ${MONO}`; const hex = (n) => Array.from({ length: 22 }, (_, i) => ((Math.sin(n * 12.9 + i * 78.2) * 43758.5453) % 1 + 1).toString(16).slice(2, 4)).join(" ");
-    ctx.fillStyle = "rgba(57,255,140,.28)"; ctx.fillText(hex(Math.floor(t * 9)).slice(0, 44), X, 336); ctx.fillText(hex(Math.floor(t * 9) + 7).slice(0, 44), X, 352);
+    ctx.fillStyle = "rgba(22,198,12,.28)"; ctx.fillText(hex(Math.floor(t * 9)).slice(0, 44), X, 336); ctx.fillText(hex(Math.floor(t * 9) + 7).slice(0, 44), X, 352);
   }
 }
 function drawActive(el_s, t) {
@@ -625,7 +625,7 @@ function drawActive(el_s, t) {
   const title = { calm:"INVI", listen:"OUVINDO", think:"PENSANDO", speak:"FALANDO", show:"INVI" }[S];
   if (!hasNotice) { if (S === "calm") ctx.globalAlpha = .7; ctx.fillText(title, CX, 48); ctx.globalAlpha = 1; }
   ctx.shadowBlur = 0; ctx.letterSpacing = "0px";
-  const FONT = `400 14px 'IBM Plex Sans', system-ui, sans-serif`, TXT = "#d4ffe6";
+  const FONT = `400 14px 'IBM Plex Sans', system-ui, sans-serif`, TXT = "#96f08c";
   if (S === "calm") {
     ctx.fillStyle = rgba(col, .4 + .2 * Math.sin(t * 1.1)); ctx.font = `400 11px ${MONO}`; ctx.letterSpacing = "2px";
     ctx.fillText("toque para falar", CX, 470); ctx.letterSpacing = "0px";
@@ -655,10 +655,10 @@ function drawNotice(t) {
     const shown = line.slice(0, Math.max(0, left)); left -= line.length + 4;
     if (!shown && i) return;
     const y = 40 + i * 19, flick = crit && Math.floor(t * 8) % 2 === 0 ? 1 : .88;
-    ctx.shadowColor = "rgba(57,255,140,.95)"; ctx.shadowBlur = 9; ctx.fillStyle = i === 0 ? `rgba(120,255,175,${.7 * fade * flick})` : `rgba(57,255,140,${fade * flick})`;
+    ctx.shadowColor = "rgba(22,198,12,.95)"; ctx.shadowBlur = 9; ctx.fillStyle = i === 0 ? `rgba(97,224,88,${.7 * fade * flick})` : `rgba(22,198,12,${fade * flick})`;
     ctx.fillText(shown, 36, y); ctx.shadowBlur = 0; caretAt = [36 + ctx.measureText(shown).width, y];
   });
-  if (caretAt && Math.floor(t * 2.5) % 2 === 0) { ctx.fillStyle = `rgba(57,255,140,${fade})`; ctx.fillRect(caretAt[0] + 3, caretAt[1] - 11, 8, 13); }
+  if (caretAt && Math.floor(t * 2.5) % 2 === 0) { ctx.fillStyle = `rgba(22,198,12,${fade})`; ctx.fillRect(caretAt[0] + 3, caretAt[1] - 11, 8, 13); }
 }
 
 setState("clock"); ev("tela em Idle · relógio");
