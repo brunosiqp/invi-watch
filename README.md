@@ -18,6 +18,7 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | Firmware against the real gateway (TCP and WebSocket, signed update) | Done, `tools/run_e2e_tests.py` |
 | Screens (LVGL) | Done, rendered on a PC with `tools/render_screens.py` |
 | Hardware layer (screen, touch, mic, speaker, Wi-Fi, TLS, updates) | Written, builds; not yet run on the device |
+| Desktop program: status, settings, tests and updates over USB (`tools/watch_app.py`) | Done, tested against a simulated watch |
 | Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 
 ## How it works

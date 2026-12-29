@@ -33,6 +33,9 @@ git tag -a v0.2.0 -m "Voz mais alta e bateria durando mais"
 git push origin v0.2.0
 ```
 
+Não marque a release como *pre-release* no GitHub, nem para uma beta: o relógio procura a "latest", e o GitHub
+não considera pre-releases nela. Para testar a pergunta no relógio, a versão publicada precisa ser maior que a dele.
+
 A release não sai se a tag for diferente de `firmware/VERSION`, se algum teste falhar, se não compilar ou
 se a chave não for a que os relógios conhecem.
 
@@ -64,6 +67,11 @@ com ela na mão de outra pessoa, essa pessoa consegue fazer firmware que o reló
 | Duas áreas de firmware | a que está rodando nunca é apagada (`firmware/partitions.csv`) |
 | Versão nova que não funciona | só é confirmada depois de conectar de verdade; se não conseguir, o próximo reinício volta para a anterior |
 | Segredos | nenhum no firmware: Wi-Fi e token ficam só na memória do relógio e sobrevivem às atualizações |
+
+## Pelo cabo
+
+`python tools/watch_app.py`, aba **Atualização**: procura a última versão no GitHub, confere tamanho, SHA-256 e
+assinatura com a mesma chave gravada no relógio e grava. Wi-Fi e token continuam no relógio.
 
 ## Pelo gateway (opcional)
 

@@ -150,13 +150,8 @@ def setup_gateway(console, args, secret=getpass.getpass):
         print("Token novo gravado no relógio. O gateway passa a aceitá-lo na hora; o anterior deixou de valer.")
 
 
-def bench(console, out, ask=input):
-    """Testes de bancada. Devolve True se tudo passou."""
-    console.command("assinatura", timeout=20)
-    print("assinatura das atualizações: ok")
-    console.command("tom")
-    heard = ask("Você ouviu um apito de 1 segundo? (s/n) ").strip().lower().startswith("s")
-    ask("Agora o microfone. Aperte Enter e fale por 3 segundos: ")
+def record(console, out):
+    """Grava 3 segundos do microfone do relógio em `out`. Devolve (pico em %, veredito)."""
     pcm = b"".join(base64.b64decode(line[4:]) for line in console.command("microfone", timeout=60)
                    if line.startswith("pcm "))
     samples = array.array("h", pcm)
@@ -166,10 +161,21 @@ def bench(console, out, ask=input):
         w.setsampwidth(2)
         w.setframerate(16000)
         w.writeframes(pcm)
-    verdict = ("mudo: microfone não captou nada" if peak < 200 else "baixo: aumente com `volume --mic`" if peak < 3000
-               else "estourando: diminua com `volume --mic`" if peak >= 32000 else "bom")
-    print(f"microfone: pico {peak * 100 // 32767}% ({verdict}). Ouça em {out}")
-    return heard and 200 <= peak < 32000
+    verdict = ("mudo" if peak < 200 else "baixo: aumente o microfone" if peak < 3000 else
+               "estourando: diminua o microfone" if peak >= 32000 else "bom")
+    return peak * 100 // 32767, verdict
+
+
+def bench(console, out, ask=input):
+    """Testes de bancada. Devolve True se tudo passou."""
+    console.command("assinatura", timeout=20)
+    print("assinatura das atualizações: ok")
+    console.command("tom")
+    heard = ask("Você ouviu um apito de 1 segundo? (s/n) ").strip().lower().startswith("s")
+    ask("Agora o microfone. Aperte Enter e fale por 3 segundos: ")
+    peak, verdict = record(console, out)
+    print(f"microfone: pico {peak}% ({verdict}). Ouça em {out}")
+    return heard and not verdict.startswith(("mudo", "estourando"))
 
 
 def main(argv=None):

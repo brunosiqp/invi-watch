@@ -1,0 +1,190 @@
+"""Grava firmware no relógio pelo cabo USB, sem perder o que não dá para refazer. Usado por watch_app.py.
+
+- Guarda uma cópia completa do que veio de fábrica antes da primeira gravação, e sabe voltar a ela.
+- Uma versão do GitHub só é gravada se tamanho, SHA-256 e assinatura conferirem com a chave pública de
+  firmware/include/release_key.h: as mesmas conferências que o relógio faz ao atualizar sozinho.
+- Atualizar não toca na área das configurações: Wi-Fi e token continuam no relógio.
+
+O trabalho na memória do relógio é do esptool, que roda como um programa à parte.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+import release  # noqa: E402
+from watchgw.updates import parse_version  # noqa: E402
+
+RELEASES = "https://github.com/brunosiqp/invi-watch/releases/"
+KEY_HEADER = ROOT / "firmware" / "include" / "release_key.h"
+BUILD = ROOT / "firmware" / ".pio" / "build" / "t-watch-ultra"
+FLASH_SIZE = 16 * 1024 * 1024
+# firmware/partitions.csv: settings (nvs) 0x9000-0xE000, which slot to start (otadata) 0xE000-0x10000, app0 0x10000.
+NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x600000
+
+
+class FlashError(Exception):
+    pass
+
+
+def public_key(header=KEY_HEADER):
+    _, _, ec = release._crypto()
+    body = Path(header).read_text(encoding="utf-8").split("{", 1)[1]
+    raw = bytes(int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", body))
+    return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
+
+
+def download(url, limit):
+    request = urllib.request.Request(url, headers={"User-Agent": "invi-watch"})
+    with urllib.request.urlopen(request, timeout=60) as answer:
+        data = answer.read(limit + 1)
+    if len(data) > limit:
+        raise FlashError("o arquivo baixado é maior do que deveria")
+    return data
+
+
+def latest_release(get=download):
+    """O manifesto da última versão publicada, ou None se ainda não há nenhuma."""
+    try:
+        manifest = json.loads(get(RELEASES + "latest/download/manifest.json", 4096))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    name = manifest["file"]
+    if parse_version(manifest["version"]) is None or not re.fullmatch(r"[A-Za-z0-9._-]+\.bin", name):
+        raise FlashError("o manifesto da versão é inválido")
+    return manifest
+
+
+def fetch_image(manifest, get=download, key=None):
+    """Baixa a versão do manifesto e só a devolve se ela for autêntica."""
+    from cryptography.exceptions import InvalidSignature
+    version, size = manifest["version"], manifest["size"]
+    if not 0 < size <= APP_SIZE:
+        raise FlashError("a versão não cabe no relógio")
+    image = get(f"{RELEASES}download/v{version}/{manifest['file']}", size)
+    if len(image) != size or hashlib.sha256(image).hexdigest() != manifest["sha256"]:
+        raise FlashError("o arquivo baixado não confere. Nada foi gravado.")
+    try:
+        release.verify(key or public_key(), version, size, manifest["sha256"], bytes.fromhex(manifest["signature"]))
+    except (InvalidSignature, ValueError):
+        raise FlashError("a assinatura não confere: esta versão não foi feita com a sua chave. Nada foi gravado.") from None
+    return check_image(image)
+
+
+def check_image(image):
+    if len(image) < 1024 or image[0] != 0xE9 or len(image) > APP_SIZE:
+        raise FlashError("isto não é um firmware do relógio")
+    return image
+
+
+def local_build(folder=BUILD):
+    """Os arquivos que `pio run -d firmware` deixou, ou None."""
+    files = {name: Path(folder) / f"{name}.bin" for name in ("bootloader", "partitions", "firmware")}
+    return files if all(f.exists() for f in files.values()) else None
+
+
+def blank(size):
+    return b"\xff" * size
+
+
+def update_plan(image):
+    """O que gravar para trocar só o firmware. A otadata em branco faz o relógio iniciar pela app0."""
+    return [(OTADATA, blank(APP0 - OTADATA)), (APP0, check_image(image))]
+
+
+def install_plan(files):
+    """O que gravar num relógio que ainda tem o firmware de fábrica."""
+    boot, table, app = (files[name].read_bytes() for name in ("bootloader", "partitions", "firmware"))
+    if boot[:1] != b"\xe9" or table[:2] != b"\xaa\x50" or len(boot) > 0x8000 or len(table) > NVS - 0x8000:
+        raise FlashError("a compilação está incompleta: rode pio run -d firmware")
+    return [(0, boot), (0x8000, table), (NVS, blank(APP0 - NVS)), (APP0, check_image(app))]
+
+
+def check_backup(path):
+    """Uma cópia inteira da memória, com um programa dentro. Senão não serve para voltar."""
+    path = Path(path)
+    if not path.exists() or path.stat().st_size != FLASH_SIZE:
+        return False
+    with path.open("rb") as f:
+        return f.read(1) == b"\xe9"
+
+
+class Flasher:
+    """Uma operação por vez, com o andamento em `progress(fração)`."""
+
+    def __init__(self, port, progress=lambda fraction: None, command=None):
+        python = Path(sys.executable)
+        if python.name.lower() == "pythonw.exe":  # sem console não haveria saída para ler
+            python = python.with_name("python.exe")
+        self.port, self.progress = port, progress
+        self.command = command or [str(python), "-m", "esptool"]
+
+    def run(self, *args):
+        full = [*self.command, "--chip", "esp32s3", "--port", self.port, *map(str, args)]
+        env = dict(os.environ, PYTHONUTF8="1", NO_COLOR="1")
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        process = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, creationflags=flags)
+        text, tail = "", ""
+        while chunk := process.stdout.read1(4096):
+            text = (text + chunk.decode("utf-8", "replace"))[-6000:]
+            tail = (tail + chunk.decode("utf-8", "replace"))[-200:]
+            found = re.findall(r"(\d+(?:\.\d+)?)\s*%", tail)
+            if found:
+                self.progress(min(float(found[-1]) / 100, 1.0))
+        if process.wait():
+            raise FlashError(explain(text))
+
+    def write(self, plan):
+        with tempfile.TemporaryDirectory() as folder:
+            args = []
+            for address, data in plan:
+                file = Path(folder) / f"{address:x}.bin"
+                file.write_bytes(data)
+                args += [hex(address), file]
+            self.run("write-flash", *args)  # o esptool relê e confere o que gravou
+
+    def backup(self, path):
+        path = Path(path)
+        if path.exists():
+            raise FlashError(f"{path.name} já existe e não vou escrever por cima")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        draft = path.with_suffix(".incompleto.bin")
+        self.run("read-flash", 0, hex(FLASH_SIZE), draft)
+        if not check_backup(draft):
+            raise FlashError("a cópia saiu incompleta. Tente de novo antes de gravar qualquer coisa.")
+        os.replace(draft, path)
+
+    def install(self, files, backup):
+        """Primeira vez: sem uma cópia boa do que veio de fábrica, nada é gravado."""
+        plan = install_plan(files)
+        if not check_backup(backup):
+            self.backup(backup)
+        self.write(plan)
+
+    def restore(self, backup):
+        if not check_backup(backup):
+            raise FlashError("a cópia de fábrica não existe ou está incompleta")
+        self.run("write-flash", 0, Path(backup))
+
+
+def explain(output):
+    """A última linha útil do esptool, com o que fazer nos casos comuns."""
+    low = output.lower()
+    if "no serial data" in low or "failed to connect" in low or "wrong boot mode" in low:
+        return ("o relógio não entrou no modo de gravação. Segure BOOT, aperte e solte RST, solte BOOT e tente de novo.")
+    if "permission" in low or "access is denied" in low or "acesso negado" in low or "could not open" in low:
+        return "a porta está em uso por outro programa, ou o cabo saiu. Feche o outro programa e tente de novo."
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return "a gravação falhou: " + (lines[-1][:200] if lines else "o esptool não respondeu")

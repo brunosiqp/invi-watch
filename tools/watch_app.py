@@ -1,0 +1,680 @@
+"""Programa do relógio para o computador: ver, configurar, testar e atualizar pelo cabo USB.
+
+  python tools/watch_app.py            procura o relógio no USB sozinho
+  python tools/watch_app.py --demo     com um relógio de mentira, para conhecer o programa
+  python tools/watch_app.py --tokens ARQUIVO --person ana        já preenche a aba Conexão
+
+Usa os mesmos comandos de setup_watch.py e grava firmware com watch_flash.py. Senhas e tokens vão direto
+para o relógio: o programa não guarda nem mostra nenhum deles.
+
+Precisa de pyserial, esptool e cryptography (pip install pyserial esptool cryptography).
+"""
+
+import argparse
+import base64
+import math
+import queue
+import struct
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+import setup_watch as sw  # noqa: E402
+import watch_flash as wf  # noqa: E402
+from watchgw.updates import parse_version  # noqa: E402
+
+BACKUP = ROOT / "fabrica-t-watch-ultra.bin"
+BG, PANEL, LINE, INK, MUTED, GREEN, GOLD, RED = ("#04070b", "#0b1118", "#1b2733", "#e6f1f7", "#8aa0b0",
+                                                 "#39ff8c", "#ffc45a", "#ff6b6b")
+POLL_MS = 4000
+
+
+class DemoWatch:
+    """Responde como firmware/src/settings.cpp, sem aparelho."""
+
+    def __init__(self):
+        self.values = {"ssid1": "iPhone", "ssid2": "", "ssid3": "", "host": "relogio.example.com", "port": "443",
+                       "path": "/watch", "token": "x", "volume": "80", "mic": "12"}
+        self.out, self.version = [], "0.1.0"
+
+    def write(self, data):
+        cmd, _, rest = data.decode("ascii").strip().partition(" ")
+        v = self.values
+        if cmd == "info":
+            self.out += [f"versao={self.version}", "particao=app0", "wifi=sim 172.20.10.2 -52 dBm", "conectado=sim",
+                         "versao_nova=nenhuma", "dispositivo=pulso-01", f"gateway={v['host']}:{v['port']}{v['path']}",
+                         f"token={'sim' if v['token'] else 'nao'}", "certificado=publico", f"volume={v['volume']}",
+                         f"microfone={v['mic']}", *(f"rede{i}={v[f'ssid{i}'].encode().hex()}" for i in (1, 2, 3)),
+                         "bateria=82", "carregando=sim", f"hora={int(time.time())}", "memoria_livre=182000"]
+        elif cmd == "redes":
+            self.out += [f"rede {p} {n.encode().hex()}" for n, p in (("iPhone", -48), ("Escritório", -61), ("Vizinho", -80))]
+        elif cmd == "gravar":
+            key, _, value = rest.partition(" ")
+            v[key] = bytes.fromhex(value).decode()
+        elif cmd == "microfone":
+            pcm = b"".join(struct.pack("<h", int(9000 * math.sin(i / 6))) for i in range(48000))
+            self.out += ["pcm " + base64.b64encode(pcm[i:i + 48]).decode() for i in range(0, len(pcm), 48)]
+        elif cmd not in ("assinatura", "tom", "atualizar", "hora", "aviso", "reiniciar", "apagar"):
+            self.out.append("erro: comando ou valor invalido")
+            return
+        self.out.append("ok")
+
+    def readline(self):
+        return (self.out.pop(0) + "\n").encode() if self.out else b""
+
+    def close(self):
+        pass
+
+
+class Link:
+    """A conexão com o relógio. Só a linha de trabalho do programa mexe nela, uma operação por vez."""
+
+    def __init__(self, port=None, demo=False):
+        self.fixed, self.demo = port, DemoWatch() if demo else None
+        self.name = self.port = self.console = None
+
+    def find(self):
+        if self.demo:
+            return "demonstração"
+        if self.fixed:
+            return self.fixed
+        from serial.tools import list_ports
+        found = [p.device for p in list_ports.comports() if p.vid == 0x303A]
+        if len(found) > 1:
+            raise sw.WatchError(f"há mais de um aparelho no USB ({', '.join(found)}). Deixe só o relógio.")
+        return found[0] if found else None
+
+    def open(self):
+        """O nome da porta, ou None se não há relógio no cabo."""
+        name = self.find()
+        if name != self.name or not name:
+            self.close()
+        if name and not self.console:
+            self.port = self.demo or sw.open_port(name)
+            self.name, self.console = name, sw.Console(self.port)
+        return name
+
+    def close(self):
+        if self.port:
+            try:
+                self.port.close()
+            except OSError:
+                pass
+        self.name = self.port = self.console = None
+
+    def state(self):
+        """None sem cabo; {} com um aparelho que não responde (firmware de fábrica); senão as informações."""
+        try:
+            if not self.open():
+                return None
+        except OSError as exc:
+            self.close()
+            raise sw.WatchError("não consegui abrir a porta do relógio. Outro programa está usando?") from exc
+        try:
+            return info(self.console)
+        except sw.WatchError:
+            return {}
+        except OSError:            # o cabo saiu no meio
+            self.close()
+            return None
+
+    def is_factory(self, tries=4):
+        """Só é "de fábrica" quem fica calado várias vezes seguidas: um relógio nosso pode estar só ligando."""
+        for _ in range(tries):
+            state = self.state()
+            if state is None:
+                raise sw.WatchError("conecte o relógio no USB")
+            if state:
+                return False
+        return True
+
+    def wait_back(self, seconds=40):
+        """Depois de gravar ou reiniciar, a porta some e volta."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            time.sleep(1)
+            try:
+                state = self.state()
+            except sw.WatchError:  # a porta ainda está voltando
+                continue
+            if state:
+                return state
+        raise sw.WatchError("o relógio não voltou a responder. Aperte RST uma vez e veja se a tela acende.")
+
+
+def info(console):
+    return dict(line.split("=", 1) for line in console.command("info", timeout=3) if "=" in line)
+
+
+def saved_networks(state):
+    names = []
+    for i in range(1, sw.SLOTS + 1):
+        try:
+            names.append(bytes.fromhex(state.get(f"rede{i}", "")).decode("utf-8", "replace"))
+        except ValueError:
+            names.append("")
+    return names
+
+
+def gateway_url(state):
+    address = state.get("gateway", "")
+    if not address or address.startswith(":"):
+        return ""
+    return ("wss://" if "/" in address else "tls://") + address
+
+
+def is_newer(new, current):
+    a, b = parse_version(new), parse_version(current)
+    return bool(a and b and a > b)
+
+
+def signal(wifi):
+    """'sim 172.20.10.2 -52 dBm' -> '172.20.10.2, sinal bom'."""
+    parts = wifi.split()
+    if not parts:
+        return "—"
+    if parts[0] != "sim" or len(parts) < 3:
+        return "sem conexão"
+    power = int(parts[2])
+    return f"{parts[1]}\nsinal " + ("ótimo" if power > -55 else "bom" if power > -70 else "fraco")
+
+
+class Meter(tk.Frame):
+    """Uma linha fina de andamento. `None` = não se sabe quanto falta."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=LINE, height=4)
+        self.fill, self.at, self.moving = tk.Frame(self, bg=GREEN), 0.0, False
+        self.set(0)
+
+    def set(self, fraction):
+        if fraction is None:
+            if not self.moving:
+                self.moving = True
+                self.step()
+            return
+        self.moving = False
+        self.fill.place(relx=0, rely=0, relheight=1, relwidth=fraction)
+
+    def step(self):
+        if self.moving:
+            self.at = (self.at + 0.02) % 1.25
+            self.fill.place(relx=self.at - 0.25, rely=0, relheight=1, relwidth=0.25)
+            self.after(30, self.step)
+
+
+class App:
+    def __init__(self, root, link, tokens="", person="", backup=BACKUP):
+        self.root, self.link, self.backup = root, link, Path(backup)
+        self.jobs, self.results = queue.Queue(), queue.Queue()
+        self.busy, self.state, self.release, self.networks = None, None, None, []
+        self.clock_set = False
+        self.build(tokens, person)
+        threading.Thread(target=self.work, daemon=True).start()
+        root.after(60, self.pump)
+        self.poll()
+
+    # ---- Trabalho fora da tela, para a janela nunca travar.
+    def work(self):
+        while True:
+            job, done = self.jobs.get()
+            try:
+                value, error = job(), None
+            except (sw.WatchError, wf.FlashError) as exc:
+                value, error = None, str(exc)
+            except SystemExit as exc:
+                value, error = None, str(exc.code)
+            except Exception as exc:  # noqa: BLE001  (a janela precisa contar o que houve, nunca sumir)
+                value, error = None, f"{type(exc).__name__}: {exc}"
+            self.results.put((done, value, error))
+
+    def pump(self):
+        while not self.results.empty():
+            done, value, error = self.results.get()
+            done(value, error)
+        self.root.after(60, self.pump)
+
+    def do(self, title, job, then=None):
+        """Uma ação pedida pela pessoa: bloqueia os botões, mostra o andamento e o resultado."""
+        if self.busy:
+            return
+        self.busy = title
+        self.say(title + "...", MUTED)
+        self.bar(None)
+        self.refresh()
+
+        def done(value, error):
+            self.busy = None
+            self.bar(0)
+            if error:
+                self.say(error[:1].upper() + error[1:], RED)
+            else:
+                self.say(then(value) if then else "Pronto.", GREEN)
+            self.refresh()
+            self.look()
+        self.jobs.put((job, done))
+
+    def poll(self):
+        if not self.busy and self.jobs.empty():
+            self.look()
+        self.root.after(POLL_MS, self.poll)
+
+    def look(self):
+        def done(state, error):
+            self.state = state if not error else None
+            if error and not self.busy:
+                self.say(error, RED)
+            self.refresh()
+            if self.state and not self.clock_set:   # o relógio pode ainda não ter rede para acertar a hora
+                self.clock_set = True
+                self.jobs.put((lambda: self.link.console.command(f"hora {int(time.time())}"), lambda *_: None))
+            if state is None:
+                self.clock_set = False
+        self.jobs.put((self.link.state, done))
+
+    def progress(self, fraction):
+        self.results.put((lambda value, _: self.bar(value), fraction, None))
+
+    # ---- Ações.
+    def restart(self, value=None):
+        self.link.console.command("reiniciar")
+        self.link.close()
+        self.link.wait_back()
+        return value
+
+    def set_volume(self):
+        level = int(self.volume.get())
+        self.do("Ajustando o volume", lambda: self.link.console.store("volume", level),
+                lambda _: f"Volume em {level}. Vale a partir da próxima resposta.")
+
+    def set_mic(self):
+        gain = int(self.mic.get())
+        self.do("Ajustando o microfone", lambda: self.restart(self.link.console.store("mic", gain)),
+                lambda _: f"Microfone em {gain} dB.")
+
+    def send_message(self):
+        text = " ".join(self.message.get().split())
+        if text:
+            self.do("Enviando", lambda: self.link.console.command("aviso " + text[:80].encode().hex()),
+                    lambda _: "Mensagem no relógio.")
+
+    def scan(self):
+        def done(found):
+            self.networks = found
+            self.network["values"] = [f"{name}  ({power} dBm)" for name, power in found]
+            if not found:
+                return "Nenhuma rede. No iPhone, ligue Maximizar Compatibilidade e deixe Acesso Pessoal aberto."
+            self.network.current(0)
+            return f"{len(found)} redes que o relógio enxerga."
+        self.do("O relógio está procurando redes", lambda: self.link.console.networks(), done)
+
+    def save_network(self):
+        i, slot, password = self.network.current(), self.slot.current() + 1, self.password.get()
+        if i < 0:
+            self.say("Procure as redes e escolha uma.", GOLD)
+            return
+        name = self.networks[i][0]
+        self.password.set("")
+
+        def job():
+            self.link.console.store(f"ssid{slot}", name)
+            self.link.console.store(f"pass{slot}", password)
+            self.restart()
+        self.do(f"Gravando {name}", job, lambda _: f"{name} gravada. O relógio reiniciou e vai conectar.")
+
+    def forget_network(self):
+        slot = self.slot.current() + 1
+        name = saved_networks(self.state or {})[slot - 1]
+        if not name or not messagebox.askyesno("Esquecer rede", f"Apagar {name} do relógio?"):
+            return
+
+        def job():
+            self.link.console.store(f"ssid{slot}", "")
+            self.link.console.store(f"pass{slot}", "")
+            self.restart()
+        self.do(f"Apagando {name}", job, lambda _: f"{name} apagada.")
+
+    def save_gateway(self):
+        args = argparse.Namespace(url=self.url.get().strip(), cert=self.cert.get().strip() or None,
+                                  tokens=self.tokens.get().strip() or None, person=self.person.get().strip() or None,
+                                  device=(self.state or {}).get("dispositivo", "pulso-01"))
+        typed = self.token.get()
+        self.token.set("")
+        if not args.tokens and not typed:
+            self.say("Escolha o arquivo de tokens do gateway, ou cole um token.", GOLD)
+            return
+
+        def job():
+            sw.setup_gateway(self.link.console, args, secret=lambda _: typed)
+            self.restart()
+        self.do("Gravando o gateway", job, lambda _: "Gateway e token gravados. O token anterior desta pessoa deixou de valer."
+                if args.tokens else "Gateway e token gravados.")
+
+    def search(self):
+        def done(manifest):
+            self.release = manifest
+            if not manifest:
+                return "Ainda não há versão publicada no GitHub."
+            return f"Última versão no GitHub: {manifest['version']}."
+        self.do("Consultando o GitHub", wf.latest_release, done)
+
+    def flash(self, title, action, final):
+        """Solta a porta, grava e espera o relógio voltar."""
+        def job():
+            name = self.link.open()
+            if not name:
+                raise sw.WatchError("conecte o relógio no USB")
+            if self.link.demo:
+                for i in range(21):
+                    self.progress(i / 20)
+                    time.sleep(0.05)
+                return None
+            self.link.close()
+            return action(wf.Flasher(name, self.progress))
+        self.do(title, job, lambda _: final)
+
+    def install_release(self):
+        manifest = self.release
+        if not messagebox.askyesno("Atualizar", f"Gravar a versão {manifest['version']} no relógio?\n\n"
+                                   "O Wi-Fi e o token continuam gravados. Não tire o cabo."):
+            return
+
+        def action(flasher):
+            flasher.write(wf.update_plan(wf.fetch_image(manifest)))
+            state = self.link.wait_back()
+            if state.get("versao") != manifest["version"]:
+                raise sw.WatchError(f"o relógio voltou na versão {state.get('versao')}, e não na {manifest['version']}")
+        self.flash(f"Gravando a versão {manifest['version']}", action, f"Versão {manifest['version']} no relógio.")
+
+    def install_local(self):
+        files, first = wf.local_build(), not self.state
+        if not files:
+            self.say("Não há firmware compilado: rode pio run -d firmware.", GOLD)
+            return
+        text = "Gravar no relógio o firmware compilado neste computador? Não tire o cabo."
+        if first:
+            text = ("Primeira instalação.\n\nAntes de gravar, guardo uma cópia completa do que veio de fábrica "
+                    f"em {self.backup.name}. Leva alguns minutos. Não tire o cabo.\n\nContinuar?")
+        if not messagebox.askyesno("Instalar", text):
+            return
+
+        def action(flasher):
+            factory = first and self.link.is_factory()
+            self.link.close()
+            if factory:
+                flasher.install(files, self.backup)
+            else:
+                flasher.write(wf.update_plan(files["firmware"].read_bytes()))
+            self.link.wait_back()
+        self.flash("Guardando a cópia de fábrica e instalando" if first else "Gravando", action, "Firmware instalado.")
+
+    def save_factory(self):
+        self.flash("Guardando a cópia de fábrica", lambda f: f.backup(self.backup), f"Cópia guardada em {self.backup}")
+
+    def restore_factory(self):
+        if messagebox.askyesno("Voltar para a fábrica", "Apagar tudo do relógio, inclusive Wi-Fi e token, e voltar ao "
+                               "firmware que veio de fábrica?", icon="warning", default="no"):
+            self.flash("Voltando para a fábrica", lambda f: f.restore(self.backup), "O relógio voltou ao que era de fábrica.")
+
+    def test_signature(self):
+        self.do("Conferindo a assinatura no chip", lambda: self.link.console.command("assinatura", timeout=20),
+                lambda _: "O relógio confere assinaturas corretamente.")
+
+    def test_tone(self):
+        self.do("Tocando", lambda: self.link.console.command("tom"), lambda _: "Você deve ter ouvido 1 segundo de apito.")
+
+    def test_mic(self):
+        out = Path(tempfile.gettempdir()) / "invi-watch-microfone.wav"
+
+        def job():
+            return sw.record(self.link.console, out)
+
+        def done(result):
+            peak, verdict = result
+            if sys.platform == "win32":
+                import winsound
+                winsound.PlaySound(str(out), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            return f"Microfone: pico {peak}%, {verdict}. Tocando a gravação."
+        self.do("Fale agora, por 3 segundos", job, done)
+
+    # ---- Tela.
+    def say(self, text, color=INK):
+        self.status.configure(text=text, fg=color)
+
+    def bar(self, fraction):
+        self.meter.set(fraction)
+
+    def refresh(self):
+        s = self.state
+        color, title = (MUTED, "Conecte o relógio no USB") if s is None else (GOLD, "Relógio sem o nosso firmware") \
+            if not s else (GREEN, "Relógio conectado")
+        self.light.configure(fg=color)
+        self.title.configure(text=title)
+        s = s or {}
+        rows = {"Versão": s.get("versao", "—"),
+                "Bateria": "—" if s.get("bateria", "-1") == "-1" else s["bateria"] + "%" + (
+                    ", carregando" if s.get("carregando") == "sim" else ""),
+                "Wi-Fi": signal(s.get("wifi", "")),
+                "Gateway": {"sim": "conectado", "nao": "sem conexão", "recusado": "token recusado"}.get(s.get("conectado"), "—"),
+                "Token": {"sim": "gravado", "nao": "falta gravar"}.get(s.get("token"), "—")}
+        for name, value in rows.items():
+            self.values[name].configure(text=value)
+        if s and not self.touched:
+            self.touched = True
+            self.volume.set(int(s.get("volume", 80)))
+            self.mic.set(int(s.get("microfone", 12)))
+            self.url.set(self.url.get() or gateway_url(s))
+        slot = self.slot.current()
+        self.slot["values"] = [f"{i}: {name or 'livre'}" for i, name in enumerate(saved_networks(s), 1)]
+        self.slot.current(max(slot, 0))
+        ours, cable = bool(self.state), self.state is not None
+        r = self.release
+        newer = bool(r and is_newer(r["version"], s.get("versao", "")))
+        self.news.configure(text="Procure para saber se há versão nova." if not r else
+                            f"Versão {r['version']}" + ("" if newer else " (o relógio já está nela ou em uma mais nova)")
+                            + (f"\n{r['notes']}" if r.get("notes") else ""))
+        self.local.configure(text="Instalar pela primeira vez" if cable and not ours else "Gravar o que compilei")
+        allow = {"ours": ours, "cable": cable, "always": True, "newer": ours and newer,
+                 "backup": cable and not ours and not self.backup.exists(), "restore": cable and wf.check_backup(self.backup)}
+        for button, need in self.buttons:
+            button.configure(state="normal" if allow[need] and not self.busy else "disabled")
+
+    def button(self, parent, text, command, need="ours", main=False):
+        b = tk.Button(parent, text=text, command=command, relief="flat", bd=0, padx=16, pady=8, cursor="hand2",
+                      font=("Segoe UI Semibold", 10), bg=GREEN if main else LINE, fg=BG if main else INK,
+                      activebackground="#8dffbf" if main else "#28394a", activeforeground=BG if main else INK,
+                      disabledforeground="#51616f" if not main else "#1c5a39")
+        self.buttons.append((b, need))
+        return b
+
+    def label(self, parent, text, color=INK, size=10, **more):
+        return tk.Label(parent, text=text, bg=parent["bg"], fg=color, font=("Segoe UI", size), anchor="w", justify="left", **more)
+
+    def entry(self, parent, variable, width=44, secret=False):
+        return tk.Entry(parent, textvariable=variable, width=width, show="•" if secret else "", relief="flat", bg=LINE, fg=INK,
+                        insertbackground=GREEN, font=("Segoe UI", 11), highlightthickness=1, highlightbackground=LINE,
+                        highlightcolor=GREEN)
+
+    def slider(self, parent, row, text, low, high, action, pady):
+        self.label(parent, text).grid(row=row, column=0, sticky="w", pady=pady)
+        box = tk.Frame(parent, bg=PANEL)
+        box.grid(row=row, column=1, sticky="ew", padx=16, pady=pady)
+        value = tk.IntVar()
+        self.label(box, "", INK, 11, width=4, textvariable=value).pack(side="right", padx=(12, 0))
+        tk.Scale(box, from_=low, to=high, orient="horizontal", variable=value, showvalue=False, bg=GREEN, troughcolor=LINE,
+                 activebackground="#8dffbf", highlightthickness=0, bd=0, width=12, sliderlength=22, sliderrelief="flat"
+                 ).pack(side="left", fill="x", expand=True)
+        self.button(parent, "Aplicar", action).grid(row=row, column=2, sticky="ew", pady=pady)
+        return value
+
+    def tab(self, title):
+        page = tk.Frame(self.stack, bg=PANEL, padx=24, pady=20)
+        page.columnconfigure(1, weight=1)
+        page.grid(row=0, column=0, sticky="nsew")
+        choose = tk.Button(self.tabs, text=title, relief="flat", bd=0, padx=16, pady=8, cursor="hand2", bg=BG, fg=MUTED,
+                           activebackground=PANEL, activeforeground=GREEN, font=("Segoe UI Semibold", 10),
+                           command=lambda: self.open_tab(title))
+        choose.pack(side="left")
+        self.pages[title] = (page, choose)
+        return page
+
+    def open_tab(self, title):
+        for name, (page, choose) in self.pages.items():
+            choose.configure(bg=PANEL if name == title else BG, fg=GREEN if name == title else MUTED)
+            if name == title:
+                page.tkraise()
+
+    def pick(self, variable, title, kinds):
+        name = filedialog.askopenfilename(title=title, filetypes=kinds)
+        if name:
+            variable.set(name)
+
+    def build(self, tokens, person):
+        root, self.buttons, self.values, self.touched = self.root, [], {}, False
+        root.title("Invi Watch")
+        root.configure(bg=BG)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TCombobox", fieldbackground=LINE, background=LINE, foreground=INK, arrowcolor=GREEN,
+                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, padding=6)
+        style.map("TCombobox", fieldbackground=[("readonly", LINE)], foreground=[("readonly", INK)])
+        root.option_add("*TCombobox*Listbox.background", LINE)
+        root.option_add("*TCombobox*Listbox.foreground", INK)
+
+        foot = tk.Frame(root, bg=BG, padx=24, pady=12)
+        foot.pack(side="bottom", fill="x")
+        self.meter = Meter(foot)
+        self.meter.pack(fill="x", pady=(0, 8))
+        self.status = self.label(foot, "Procurando o relógio...", MUTED, 11, wraplength=self.px(780), height=2)
+        self.status.configure(anchor="nw")
+        self.status.pack(fill="x")
+
+        side = tk.Frame(root, bg=BG, padx=24, pady=22)
+        side.pack(side="left", fill="y")
+        tk.Frame(side, bg=BG, width=self.px(180), height=1).pack()  # largura fixa
+        tk.Label(side, text="INVI WATCH", bg=BG, fg=GREEN, font=("Consolas", 18, "bold"), anchor="w").pack(fill="x")
+        head = tk.Frame(side, bg=BG)
+        head.pack(fill="x", pady=(10, 18))
+        self.light = tk.Label(head, text="●", bg=BG, fg=MUTED, font=("Segoe UI", 11))
+        self.light.pack(side="left", anchor="n")
+        self.title = self.label(head, "", INK, 11, wraplength=self.px(150))
+        self.title.pack(side="left", padx=6)
+        for name in ("Versão", "Bateria", "Wi-Fi", "Gateway", "Token"):
+            self.label(side, name, MUTED, 9).pack(fill="x")
+            self.values[name] = self.label(side, "—", INK, 11, wraplength=self.px(180))
+            self.values[name].pack(fill="x", pady=(0, 10))
+
+        body = tk.Frame(root, bg=BG)
+        body.pack(fill="both", expand=True, padx=(0, 24), pady=(22, 0))
+        self.tabs, self.pages = tk.Frame(body, bg=BG), {}
+        self.tabs.pack(fill="x")
+        self.stack = tk.Frame(body, bg=PANEL)
+        self.stack.pack(fill="both", expand=True)
+        self.stack.rowconfigure(0, weight=1)
+        self.stack.columnconfigure(0, weight=1)
+
+        p = self.tab("Relógio")
+        self.volume = self.slider(p, 0, "Volume da voz", 0, 100, self.set_volume, 0)
+        self.mic = self.slider(p, 1, "Microfone (dB)", 0, 40, self.set_mic, (14, 0))
+        self.message = tk.StringVar()
+        self.label(p, "Mensagem").grid(row=2, column=0, sticky="w", pady=(28, 0))
+        self.entry(p, self.message, 34).grid(row=2, column=1, sticky="ew", padx=16, pady=(28, 0), ipady=6)
+        self.button(p, "Mostrar", self.send_message).grid(row=2, column=2, sticky="ew", pady=(28, 0))
+        self.label(p, "Aparece na tela com uma vibração, como um aviso.", MUTED, 9).grid(row=3, column=1, sticky="w", padx=16, pady=4)
+        self.button(p, "Reiniciar o relógio", lambda: self.do("Reiniciando", self.restart, lambda _: "O relógio voltou.")
+                    ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(28, 0))
+
+        p = self.tab("Conexão")
+        self.password, self.url, self.cert, self.tokens, self.person, self.token = (tk.StringVar() for _ in range(6))
+        self.tokens.set(tokens)
+        self.person.set(person)
+        self.label(p, "Wi-Fi", GREEN, 11).grid(row=0, column=0, sticky="w")
+        self.slot = ttk.Combobox(p, state="readonly", width=26)
+        self.slot.grid(row=0, column=1, sticky="w", padx=16)
+        self.button(p, "Esquecer", self.forget_network).grid(row=0, column=2, sticky="ew", pady=3)
+        self.label(p, "Rede").grid(row=1, column=0, sticky="w", pady=8)
+        self.network = ttk.Combobox(p, state="readonly", width=40)
+        self.network.grid(row=1, column=1, sticky="ew", padx=16)
+        self.button(p, "Procurar", self.scan).grid(row=1, column=2, sticky="ew", pady=3)
+        self.label(p, "Senha").grid(row=2, column=0, sticky="w")
+        self.entry(p, self.password, 30, secret=True).grid(row=2, column=1, sticky="ew", padx=16, ipady=5)
+        self.button(p, "Gravar rede", self.save_network, main=True).grid(row=2, column=2, sticky="ew", pady=3)
+        self.label(p, "Gateway", GREEN, 11).grid(row=3, column=0, sticky="w", pady=(22, 6))
+        for row, (name, variable, action) in enumerate((
+                ("Endereço", self.url, None),
+                ("Certificado", self.cert, lambda: self.pick(self.cert, "Certificado do gateway", [("Certificado", "*.pem")])),
+                ("Tokens", self.tokens, lambda: self.pick(self.tokens, "Arquivo de tokens do gateway", [("JSON", "*.json")])),
+                ("Pessoa", self.person, None)), 4):
+            self.label(p, name).grid(row=row, column=0, sticky="w", pady=3)
+            self.entry(p, variable, 30).grid(row=row, column=1, sticky="ew", padx=16, pady=3, ipady=4)
+            if action:
+                self.button(p, "Escolher", action, need="always").grid(row=row, column=2, sticky="ew", pady=3)
+        self.label(p, "ou um token").grid(row=8, column=0, sticky="w", pady=3)
+        self.entry(p, self.token, 30, secret=True).grid(row=8, column=1, sticky="ew", padx=16, pady=3, ipady=4)
+        self.button(p, "Gravar gateway", self.save_gateway, main=True).grid(row=8, column=2, sticky="ew", pady=3)
+        self.label(p, "Certificado só na rede local (tls://). Pela Cloudflare (wss://), deixe em branco.", MUTED, 9
+                   ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        p = self.tab("Atualização")
+        self.label(p, "GitHub", GREEN, 11).grid(row=0, column=0, sticky="w")
+        self.news = self.label(p, "", INK, 11, wraplength=self.px(500))
+        self.news.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 12))
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=2, column=0, columnspan=3, sticky="w")
+        self.button(row, "Procurar versão nova", self.search, need="always").pack(side="left")
+        self.button(row, "Atualizar pelo cabo", self.install_release, need="newer", main=True).pack(side="left", padx=10)
+        self.label(p, "Fora do cabo, o relógio procura sozinho e pergunta na tela.", MUTED, 9).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.label(p, "Este computador", GREEN, 11).grid(row=4, column=0, sticky="w", pady=(28, 10))
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=5, column=0, columnspan=3, sticky="w")
+        self.local = self.button(row, "Gravar o que compilei", self.install_local, need="cable")
+        self.local.pack(side="left")
+        self.label(p, "Firmware de fábrica", GREEN, 11).grid(row=6, column=0, columnspan=2, sticky="w", pady=(28, 10))
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=7, column=0, columnspan=3, sticky="w")
+        self.button(row, "Guardar uma cópia", self.save_factory, need="backup").pack(side="left")
+        self.button(row, "Voltar para a fábrica", self.restore_factory, need="restore").pack(side="left", padx=10)
+
+        p = self.tab("Testes")
+        for i, (name, text, action) in enumerate((
+                ("Alto-falante", "Toca um apito de 1 segundo.", self.test_tone),
+                ("Microfone", "Grava 3 segundos no relógio e toca aqui no computador.", self.test_mic),
+                ("Assinatura", "Confere se o chip recusa uma atualização falsa.", self.test_signature))):
+            self.label(p, name, INK, 11).grid(row=i * 2, column=0, sticky="w", pady=(0 if not i else 18, 0))
+            self.label(p, text, MUTED, 9).grid(row=i * 2 + 1, column=0, columnspan=2, sticky="w")
+            self.button(p, "Testar", action).grid(row=i * 2, column=2, rowspan=2, sticky="e", pady=(0 if not i else 18, 0))
+        self.open_tab("Relógio")
+        self.refresh()
+        root.update_idletasks()           # o tamanho sai do conteúdo, em qualquer escala de tela
+        root.minsize(max(root.winfo_reqwidth(), self.px(860)), root.winfo_reqheight())
+
+    def px(self, points):
+        """Medida que acompanha a escala da tela."""
+        return round(points * self.root.winfo_fpixels("1i") / 96)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--demo", action="store_true", help="relógio de mentira: nada é gravado em aparelho nenhum")
+    ap.add_argument("--port", help="porta serial (ex.: COM5); sem isso, procura o relógio")
+    ap.add_argument("--tokens", default="", help="arquivo de tokens do gateway")
+    ap.add_argument("--person", default="")
+    args = ap.parse_args(argv)
+    if sys.platform == "win32":           # sem isto o Windows amplia a janela e ela fica borrada
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
+    root = tk.Tk()
+    App(root, Link(args.port, args.demo), args.tokens, args.person)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

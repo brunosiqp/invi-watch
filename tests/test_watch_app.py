@@ -1,0 +1,217 @@
+import hashlib
+import json
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import watch_flash as wf  # noqa: E402
+
+try:
+    from cryptography.hazmat.primitives.asymmetric import ec
+except ImportError:
+    ec = None
+
+IMAGE = b"\xe9" + bytes(range(256)) * 40
+
+# Stands in for esptool: keeps the "flash" in a file and prints progress the same way.
+FAKE_ESPTOOL = textwrap.dedent("""
+    import pathlib, sys
+    flash = pathlib.Path(sys.argv[1]); args = sys.argv[2:]
+    assert args[:3] == ["--chip", "esp32s3", "--port"], args
+    cmd, rest = args[4], args[5:]
+    data = bytearray(flash.read_bytes())
+    if cmd == "read-flash":
+        print("Reading... (50 %)", flush=True)
+        size = int(rest[1], 0) if flash.stem != "cut" else 100
+        pathlib.Path(rest[2]).write_bytes(data[int(rest[0], 0):][:size])
+    elif cmd == "write-flash":
+        for address, name in zip(rest[::2], rest[1::2]):
+            blob = pathlib.Path(name).read_bytes(); a = int(address, 0); data[a:a + len(blob)] = blob
+        flash.write_bytes(data)
+    else:
+        print("A fatal error occurred: Failed to connect to ESP32-S3: No serial data received."); sys.exit(2)
+    print("Done (100.0%)")
+""")
+
+
+class FlashTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.flash = self.tmp / "flash"
+        self.factory = b"\xe9" + b"factory!" * ((wf.FLASH_SIZE - 1) // 8) + b"1234567"
+        self.flash.write_bytes(self.factory)
+        self.seen = []
+
+    def flasher(self, flash=None):
+        script = self.tmp / "fake.py"
+        script.write_text(FAKE_ESPTOOL)
+        return wf.Flasher("COM9", self.seen.append, [sys.executable, str(script), str(flash or self.flash)])
+
+    def files(self):
+        parts = {"bootloader": b"\xe9boot", "partitions": b"\xaa\x50table", "firmware": IMAGE}
+        for name, data in parts.items():
+            (self.tmp / f"{name}.bin").write_bytes(data)
+        return wf.local_build(self.tmp)
+
+    def test_first_install_keeps_a_copy_and_can_go_back(self):
+        backup = self.tmp / "keep" / "factory.bin"
+        self.flasher().install(self.files(), backup)
+        self.assertEqual(hashlib.sha256(backup.read_bytes()).digest(), hashlib.sha256(self.factory).digest())
+        now = self.flash.read_bytes()
+        self.assertTrue(now.startswith(b"\xe9boot") and now[0x8000:].startswith(b"\xaa\x50table"))
+        self.assertTrue(now[wf.NVS:wf.APP0] == wf.blank(wf.APP0 - wf.NVS))
+        self.assertTrue(now[wf.APP0:wf.APP0 + len(IMAGE)] == IMAGE)
+        self.assertIn(0.5, self.seen)
+        self.flasher().restore(backup)
+        self.assertTrue(self.flash.read_bytes() == self.factory)
+
+    def test_no_good_copy_means_nothing_is_written(self):
+        cut = self.tmp / "cut.bin"
+        cut.write_bytes(self.factory)
+        with self.assertRaises(wf.FlashError):
+            self.flasher(cut).install(self.files(), self.tmp / "b.bin")
+        self.assertTrue(cut.read_bytes() == self.factory)
+        self.assertFalse((self.tmp / "b.bin").exists())
+        old = self.tmp / "old.bin"
+        old.write_bytes(b"precious")                       # never overwritten, even when useless as a copy
+        with self.assertRaises(wf.FlashError):
+            self.flasher().install(self.files(), old)
+        self.assertEqual(old.read_bytes(), b"precious")
+        with self.assertRaises(wf.FlashError):
+            self.flasher().restore(old)
+        self.assertTrue(self.flash.read_bytes() == self.factory)
+
+    def test_update_does_not_touch_the_settings(self):
+        self.flasher().write(wf.update_plan(IMAGE))
+        now = self.flash.read_bytes()
+        self.assertTrue(now[:wf.OTADATA] == self.factory[:wf.OTADATA])
+        self.assertTrue(now[wf.APP0 + len(IMAGE):] == self.factory[wf.APP0 + len(IMAGE):])
+
+    def test_addresses_match_the_partition_table(self):
+        table = {}
+        for line in (wf.ROOT / "firmware" / "partitions.csv").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                f = [x.strip() for x in line.split(",")]
+                table[f[0]] = (int(f[3], 0), f[4])
+        self.assertEqual([table[n][0] for n in ("nvs", "otadata", "app0")], [wf.NVS, wf.OTADATA, wf.APP0])
+        size = table["app0"][1]
+        self.assertEqual(int(size[:-1]) * 1048576 if size.endswith("M") else int(size, 0), wf.APP_SIZE)
+
+    def test_errors_say_what_to_do(self):
+        with self.assertRaisesRegex(wf.FlashError, "Segure BOOT"):
+            self.flasher().run("unknown")
+        self.assertIn("em uso", wf.explain("could not open port 'COM5': PermissionError"))
+        for bad in (b"", b"MZ" * 1000, b"\xe9"):
+            with self.assertRaises(wf.FlashError):
+                wf.check_image(bad)
+
+
+@unittest.skipUnless(ec, "needs the cryptography package")
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        import release
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        sha = hashlib.sha256(IMAGE).hexdigest()
+        self.manifest = {"version": "0.2.0", "size": len(IMAGE), "sha256": sha, "file": "invi-watch-0.2.0.bin",
+                         "signature": release.sign(self.key, "0.2.0", len(IMAGE), sha).hex(), "notes": ""}
+
+    def test_only_an_authentic_release_is_accepted(self):
+        def fetch(image=IMAGE, key=self.key, **changes):
+            return wf.fetch_image({**self.manifest, **changes}, lambda url, limit: image, key.public_key())
+        self.assertEqual(fetch(), IMAGE)
+        for bad in (dict(image=IMAGE[:-1] + b"x"), dict(version="0.3.0"), dict(signature="aa"), dict(size=0),
+                    dict(key=ec.generate_private_key(ec.SECP256R1()))):
+            with self.assertRaises(wf.FlashError):
+                fetch(**bad)
+
+    def test_manifest(self):
+        self.assertEqual(wf.latest_release(lambda url, limit: json.dumps(self.manifest).encode())["version"], "0.2.0")
+        with self.assertRaises(wf.FlashError):
+            wf.latest_release(lambda url, limit: json.dumps({**self.manifest, "file": "a/x.bin"}).encode())
+
+        def missing(url, limit):
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        self.assertIsNone(wf.latest_release(missing))
+
+    def test_the_key_of_the_watch_can_be_read(self):
+        self.assertEqual(wf.public_key().curve.name, "secp256r1")
+
+
+class WindowTest(unittest.TestCase):
+    """The real window against the pretend watch. Skipped where there is no screen."""
+
+    def setUp(self):
+        try:
+            import tkinter
+            import watch_app
+            self.root = tkinter.Tk()
+        except Exception as exc:  # noqa: BLE001  (no tkinter or no display)
+            self.skipTest(f"no window here: {exc}")
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.link = watch_app.Link(demo=True)
+        self.app = watch_app.App(self.root, self.link, backup=Path(tempfile.gettempdir()) / "no-such-backup.bin")
+        self.until(lambda: self.app.state)
+
+    def until(self, ready, seconds=15):
+        end = time.monotonic() + seconds
+        while not ready():
+            self.assertLess(time.monotonic(), end, self.app.status["text"])
+            self.root.update()
+            time.sleep(0.01)
+
+    def act(self, action):
+        action()
+        self.assertTrue(self.app.busy)
+        self.until(lambda: not self.app.busy)
+        return self.app.status["text"]
+
+    def buttons(self):
+        return {b["text"]: b["state"] for b, _ in self.app.buttons}
+
+    def test_shows_and_changes_the_watch(self):
+        self.assertEqual(self.app.values["Bateria"]["text"], "82%, carregando")
+        self.assertEqual(self.app.url.get(), "wss://relogio.example.com:443/watch")
+        self.app.volume.set(55)
+        self.assertIn("55", self.act(self.app.set_volume))
+        self.assertEqual(self.link.demo.values["volume"], "55")
+
+        self.act(self.app.scan)
+        self.app.network.current(1)
+        self.app.slot.current(1)
+        self.app.password.set("segredo")
+        shown = self.act(self.app.save_network)
+        self.assertEqual((self.link.demo.values["ssid2"], self.link.demo.values["pass2"]), ("Escritório", "segredo"))
+        self.assertEqual(self.link.demo.values["ssid1"], "iPhone")          # the others stay
+        self.assertNotIn("segredo", shown + self.app.password.get())
+
+    def test_a_watch_that_is_only_slow_is_never_taken_for_a_factory_one(self):
+        answers = [{}, {}, {"versao": "0.1.0"}]
+        self.link.state = lambda: answers.pop(0)
+        self.assertFalse(self.link.is_factory())       # installing would erase its Wi-Fi and token
+        self.link.state = lambda: {}
+        self.assertTrue(self.link.is_factory())
+
+    def test_buttons_follow_what_is_possible(self):
+        state = self.buttons()
+        self.assertEqual((state["Mostrar"], state["Atualizar pelo cabo"], state["Voltar para a fábrica"]),
+                         ("normal", "disabled", "disabled"))
+        for version, expected in (("0.1.0", "disabled"), ("0.2.0", "normal")):
+            self.app.release = {"version": version, "notes": ""}
+            self.app.refresh()
+            self.assertEqual(self.buttons()["Atualizar pelo cabo"], expected)
+        self.app.state = {}                                                  # a watch with the factory firmware
+        self.app.refresh()
+        state = self.buttons()
+        self.assertEqual((state["Instalar pela primeira vez"], state["Mostrar"]), ("normal", "disabled"))
+
+
+if __name__ == "__main__":
+    unittest.main()

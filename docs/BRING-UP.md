@@ -23,6 +23,18 @@ de meia hora. Depois, mudar o código e compilar de novo leva poucos minutos.
 pio run -d firmware
 ```
 
+## Pelo programa (o jeito mais simples)
+
+Com o firmware compilado e o relógio no USB:
+
+```powershell
+python tools/watch_app.py
+```
+
+Na aba **Atualização**, *Instalar pela primeira vez* guarda uma cópia completa do que veio de fábrica e só então
+grava. Depois, **Testes** cobre o passo 3 e **Conexão** o passo 4. Para conhecer o programa sem o relógio, use `--demo`.
+Os passos abaixo fazem o mesmo pela linha de comando.
+
 ## 1. Guardar o que veio de fábrica
 
 Ligue o relógio no USB com um cabo **de dados**. Se ele não aparecer como porta COM, entre no modo de

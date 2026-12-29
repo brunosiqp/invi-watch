@@ -4,6 +4,7 @@
 #include <WiFi.h>
 
 #include "audio.h"
+#include "device.h"
 #include "net.h"
 
 Settings settings;
@@ -62,6 +63,7 @@ static bool store(const String& key, const String& value) {
   long n = value.toInt();
   if (key == "port") ok = n > 0 && n < 65536 && p.putUShort("port", (uint16_t)n) == 2;
   if (key == "volume") ok = n >= 0 && n <= 100 && p.putUChar("volume", (uint8_t)n) == 1;
+  if (key == "volume" && ok) settings.volume = (uint8_t)n;  // heard from the next answer on, no restart needed
   if (key == "mic") ok = n >= 0 && n <= 40 && p.putUChar("mic", (uint8_t)n) == 1;
   p.end();
   return ok;
@@ -73,6 +75,13 @@ static void info() {
                 settings.device.c_str(), !!settings.ssid[0].length() + !!settings.ssid[1].length() + !!settings.ssid[2].length(),
                 settings.host.c_str(), settings.port, settings.path.c_str(), settings.token.length() ? "sim" : "nao",
                 settings.cert.length() ? "fixado" : "publico", settings.volume, settings.micGain);
+  for (int i = 0; i < WIFI_SLOTS; ++i) {  // names only, never the passwords
+    Serial.printf("rede%d=", i + 1);
+    for (char c : settings.ssid[i]) Serial.printf("%02x", (uint8_t)c);
+    Serial.println();
+  }
+  const watch::Power& power = devicePower();
+  Serial.printf("bateria=%d\ncarregando=%s\nhora=%lld\n", power.percent, power.charging ? "sim" : "nao", (long long)time(nullptr));
   Serial.printf("memoria_livre=%u\npsram_livre=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
 }
 
@@ -111,6 +120,12 @@ static void run(const String& line) {
   else if (cmd == "microfone") ok = audioTestMic(Serial);
   else if (cmd == "assinatura") ok = netTestSignature();
   else if (cmd == "atualizar") netCheckUpdateNow();
+  else if (cmd == "hora") ok = deviceSetClock((time_t)atoll(rest.c_str()));
+  else if (cmd == "aviso") {
+    String text;
+    ok = fromHex(rest, text) && text.length();
+    if (ok) netShowNotice(1, text.c_str(), text.length());
+  }
   else ok = false;
   Serial.println(ok ? "ok" : "erro: comando ou valor invalido");
 }

@@ -11,5 +11,7 @@ void netSnapshot(watch::Snapshot& out);     // a consistent copy for the screen
 // Bench tools, from the USB console.
 void netPause(bool pause);                  // hands the radio to the caller; returns when it is free
 void netPrintStatus(Print& out);
+// Shows a message as a notice from the gateway would be shown (USB console).
+void netShowNotice(uint8_t severity, const char* text, size_t len);
 void netCheckUpdateNow();
 bool netTestSignature();                    // the device's own ECDSA against a published test vector

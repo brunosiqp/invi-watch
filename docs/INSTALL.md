@@ -19,7 +19,9 @@ The Invi specifics live in the private repository. This is the part anyone can f
 ## Watch
 
 1. Build and flash once over USB: [BRING-UP.md](BRING-UP.md). Later versions arrive by themselves: [UPDATES.md](UPDATES.md).
-2. Tell it the networks and the gateway, also over USB. Nothing secret is compiled into the firmware, which is
+2. Tell it the networks and the gateway, also over USB, with the desktop program (`python tools/watch_app.py`,
+   which also updates and tests the watch; `--demo` shows it without one) or from the command line.
+   Nothing secret is compiled into the firmware, which is
    published in public releases: these values are stored only in the watch and survive updates.
 
 ```

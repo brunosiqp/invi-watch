@@ -484,6 +484,8 @@ void netPrintStatus(Print& out) {
              s.offer ? s.offerVersion : "nenhuma");
 }
 
+void netShowNotice(uint8_t severity, const char* text, size_t len) { io.showNotice(severity, text, len); }
+
 void netCheckUpdateNow() {
   later = false;
   checkWanted = true;

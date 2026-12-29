@@ -15,6 +15,7 @@
 #include <watchui.h>
 
 #include "audio.h"
+#include "device.h"
 #include "net.h"
 #include "settings.h"
 
@@ -78,6 +79,18 @@ static void clockFromRtc() {
   if (at < TIME_IS_REAL) return;
   timeval tv = {at, 0};
   settimeofday(&tv, nullptr);
+}
+
+const Power& devicePower() { return power; }
+
+bool deviceSetClock(time_t utc) {
+  if (utc < TIME_IS_REAL) return false;
+  timeval tv = {utc, 0};
+  settimeofday(&tv, nullptr);
+  struct tm t;
+  localtime_r(&utc, &t);
+  instance.rtc.setDateTime(t);
+  return true;
 }
 
 static UiClock readClock(uint32_t now) {
