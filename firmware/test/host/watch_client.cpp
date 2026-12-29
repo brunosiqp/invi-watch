@@ -13,6 +13,7 @@ typedef SOCKET Socket;
 #else
 typedef int Socket;
 #include <arpa/inet.h>
+#include <signal.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -85,6 +86,9 @@ struct Client : Io, WsDecoder::Sink {
 };
 
 int main(int argc, char** argv) {
+#ifndef _WIN32
+  signal(SIGPIPE, SIG_IGN);  // a gateway that hangs up is an error to report, not the end of the program
+#endif
   if (argc != 7 || strlen(argv[6]) != 130) return 2;
 #ifdef _WIN32
   WSADATA data;

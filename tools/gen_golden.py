@@ -61,7 +61,7 @@ def main():
     for name, data in RAW.items():
         lines.append(array(name, data))
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    OUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")  # same bytes on Windows and Linux
     print(f"wrote {OUT}")
 
 
