@@ -22,7 +22,7 @@ static void flush(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
 }
 
 int main(int argc, char** argv) {
-  if (argc != 2) return 2;
+  if (argc < 2 || argc > 4) return 2;
   lv_init();
   lv_tick_set_cb(tick);
   static uint8_t buf[SCREEN_W * SCREEN_H * 2];
@@ -37,10 +37,12 @@ int main(int argc, char** argv) {
   Power p;
   p.percent = 82;
   UiClock clock = {true, 21, 47, 38, 29, 11, 2};
+  bool red = false;
   auto shot = [&](const char* name, Screen screen, bool notice = false) {
     View v;
     v.screen = screen;
     v.notice = notice;
+    v.low = red;
     for (int i = 0; i < 40; ++i) {
       now += 50;
       uiUpdate(v, s, p, clock, now, .7f, "0.1.0");
@@ -97,6 +99,29 @@ int main(int argc, char** argv) {
   shot("22-codigo", Screen::Pairing);
   s.gateway = false;
   shot("23-sem-gateway", Screen::Offline);
+
+  s.wifi = true; clock.valid = true;
+  s.motionSensor = true; s.steps = 6482;
+  shot("24-relogio-passos", Screen::Clock);
+  // The person's pictures: the files given, as they go to the watch, or colours made here.
+  static uint16_t picture[SCREEN_W * SCREEN_H], whenLow[SCREEN_W * SCREEN_H];
+  for (int i = 0; i < SCREEN_W * SCREEN_H; ++i) picture[i] = (uint16_t)((i % SCREEN_W * 31 / SCREEN_W) << 11 | (i / SCREEN_W * 31 / SCREEN_H));
+  for (int i = 0; i < SCREEN_W * SCREEN_H; ++i) whenLow[i] = (uint16_t)((i / SCREEN_W * 31 / SCREEN_H) << 11);
+  for (int n = 2; n < argc; ++n) {
+    FILE* f = fopen(argv[n], "rb");
+    if (!f || fseek(f, 16, SEEK_SET) || fread(n == 2 ? picture : whenLow, 2, SCREEN_W * SCREEN_H, f) != (size_t)SCREEN_W * SCREEN_H) { printf("bad picture\n"); return 1; }
+    fclose(f);
+  }
+  uiPictures(picture, whenLow);
+  shot("25-imagem", Screen::Picture);
+  shot("26-relogio-com-imagem", Screen::Clock);
+  red = true; p.percent = 15;
+  shot("27-pouca-bateria", Screen::Clock);
+  shot("29-imagem-pouca-bateria", Screen::Picture);
+  uiPictures(picture, nullptr);
+  shot("30-pouca-bateria-sem-a-segunda", Screen::Picture);
+  shot("28-aviso-pouca-bateria", Screen::Clock, true);
+  red = false;
   shot("20-apagada", Screen::Sleep);
   for (uint16_t px : frame) if (px) { printf("the sleep screen is not black\n"); return 1; }
   printf("rendered\n");

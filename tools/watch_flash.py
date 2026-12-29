@@ -12,11 +12,13 @@ import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +33,9 @@ BUILD = ROOT / "firmware" / ".pio" / "build" / "t-watch-ultra"
 FLASH_SIZE = 16 * 1024 * 1024
 # firmware/partitions.csv: settings (nvs) 0x9000-0xE000, which slot to start (otadata) 0xE000-0x10000, app0 0x10000.
 NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x600000
+
+# A partição "spare", que uma atualização não toca: a imagem da tela parada e a de pouca bateria.
+PICTURE, PICTURE_LOW, SCREEN = 0xC10000, 0xC80000, (410, 502)
 
 
 class FlashError(Exception):
@@ -110,6 +115,31 @@ def install_plan(files):
     if boot[:1] != b"\xe9" or table[:2] != b"\xaa\x50" or len(boot) > 0x8000 or len(table) > NVS - 0x8000:
         raise FlashError("a compilação está incompleta: rode pio run -d firmware")
     return [(0, boot), (0x8000, table), (NVS, blank(APP0 - NVS)), (APP0, check_image(app))]
+
+
+def pack_picture(rgb):
+    """Os pixels da tela inteira no formato que firmware/src/picture.cpp lê."""
+    if len(rgb) != SCREEN[0] * SCREEN[1] * 3:
+        raise FlashError("a imagem não tem o tamanho da tela")
+    pixels = struct.pack(f"<{len(rgb) // 3}H", *((r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+                                                for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3])))
+    return struct.pack("<8sHHI", b"INVIPIC1", *SCREEN, zlib.crc32(pixels)) + pixels
+
+
+def picture(path):
+    """Uma imagem da pessoa, inteira e sem deformar, no meio da tela preta."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        raise FlashError("falta o Pillow: pip install pillow") from None
+    try:
+        with Image.open(path) as image:
+            image = ImageOps.contain(ImageOps.exif_transpose(image).convert("RGB"), SCREEN, Image.Resampling.LANCZOS)
+    except (OSError, Image.DecompressionBombError):
+        raise FlashError("não consegui abrir essa imagem") from None
+    sheet = Image.new("RGB", SCREEN)
+    sheet.paste(image, ((SCREEN[0] - image.width) // 2, (SCREEN[1] - image.height) // 2))
+    return pack_picture(sheet.tobytes())
 
 
 def check_backup(path):

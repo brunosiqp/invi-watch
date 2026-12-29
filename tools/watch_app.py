@@ -7,7 +7,7 @@
 Usa os mesmos comandos de setup_watch.py e grava firmware com watch_flash.py. Senhas e tokens vão direto
 para o relógio: o programa não guarda nem mostra nenhum deles.
 
-Precisa de pyserial, esptool e cryptography (pip install pyserial esptool cryptography).
+Precisa de pyserial, esptool, cryptography e pillow (pip install pyserial esptool cryptography pillow).
 """
 
 import argparse
@@ -42,7 +42,8 @@ class DemoWatch:
 
     def __init__(self):
         self.values = {"ssid1": "iPhone", "ssid2": "", "ssid3": "", "host": "relogio.example.com", "port": "443",
-                       "path": "/watch", "token": "x", "volume": "80", "mic": "18"}
+                       "path": "/watch", "token": "x", "volume": "80", "mic": "18", "altura": "170", "peso": "70",
+                       "meta": "8000", "levantar": "1"}
         self.out, self.version, self.bluetooth, self.presses = [], "0.1.0", "desligado", 0
 
     def write(self, data):
@@ -54,7 +55,9 @@ class DemoWatch:
                          f"token={'sim' if v['token'] else 'nao'}", "certificado=publico", f"volume={v['volume']}",
                          f"microfone={v['mic']}", *(f"rede{i}={v[f'ssid{i}'].encode().hex()}" for i in (1, 2, 3)),
                          "bateria=82", "carregando=sim", f"hora={int(time.time())}", "memoria_livre=182000",
-                         "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
+                         "sensor_movimento=sim", "passos=6482", "metros=4563", "kcal=233", f"altura={v['altura']}",
+                         f"peso={v['peso']}", f"meta={v['meta']}", f"levantar={'sim' if v['levantar'] == '1' else 'nao'}",
+                         "semana=3120,9204,7015,1200,8450,5333,6482", "movimento=andando", "imagem=nao", "imagem_fraca=nao", "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
                          *(f"{name}={self.presses}" for name in ("toques", "botao_lateral", "botao_liga"))]
             self.presses += 1
         elif cmd == "redes":
@@ -210,6 +213,8 @@ def check_all(console):
     battery, drift = int(state.get("bateria", -1)), abs(int(state.get("hora", 0)) - int(time.time()))
     step("Bateria", lambda: (battery >= 0, f"{battery}%" if battery >= 0 else "sem leitura"))
     step("Relógio", lambda: (drift <= 5, "hora certa" if drift <= 5 else f"{drift} s de diferença"))
+    step("Movimento", lambda: (state.get("sensor_movimento") == "sim", "contador de passos ligado"
+                               if state.get("sensor_movimento") == "sim" else "o sensor não respondeu"))
     step("Assinatura", lambda: (console.command("assinatura", timeout=20) is not None, "recusa atualização falsa"))
 
     def networks():
@@ -227,6 +232,22 @@ def check_all(console):
     lowest = int(info(console).get("memoria_minima", 0))   # depois da internet, que é o que mais gasta
     step("Memória", lambda: (lowest > 20000, f"mínimo livre de {lowest // 1024} KB"))
     return results
+
+
+def health_text(state):
+    """Os passos de hoje e da semana, em palavras."""
+    if "passos" not in state:
+        return "—"
+    def number(n):
+        return f"{int(n):,}".replace(",", ".")
+    km = f"{int(state['metros']) / 1000:.2f}".replace(".", ",")
+    lines = [f"Hoje: {number(state['passos'])} passos, cerca de {km} km e {state['kcal']} kcal"]
+    days, today = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom"), time.localtime().tm_wday
+    week = state.get("semana", "").split(",")[:-1]
+    lines.append("   ".join(f"{days[(today - len(week) + i) % 7]} {number(n)}" for i, n in enumerate(week)))
+    if state.get("sensor_movimento") != "sim":
+        lines.append("O sensor de movimento não respondeu.")
+    return "\n".join(lines)
 
 
 def is_newer(new, current):
@@ -357,6 +378,39 @@ class App:
         gain = int(self.mic.get())
         self.do("Ajustando o microfone", lambda: self.restart(self.link.console.store("mic", gain)),
                 lambda _: f"Microfone em {gain} dB.")
+
+    def save_health(self):
+        values = {key: field.get().strip() for key, field in self.body.items()}
+        raise_on = self.raise_on.get()
+
+        def job():
+            limits = {"altura": (100, 230), "peso": (25, 300), "meta": (500, 60000)}
+            for key, value in values.items():
+                low, high = limits[key]
+                if not value.isdigit() or not low <= int(value) <= high:
+                    raise sw.WatchError(f"{key}: use um número inteiro de {low} a {high}")
+            for key, value in values.items():
+                self.link.console.store(key, value)
+            self.link.console.store("levantar", int(raise_on))
+        self.do("Gravando", job, lambda _: "Gravado. Fica só no relógio.")
+
+    def put_picture(self, low=False):
+        name = filedialog.askopenfilename(title="Imagem para pouca bateria" if low else "Imagem da tela parada", filetypes=[("Imagem", "*.png *.jpg *.jpeg *.webp *.bmp")])
+        if not name:
+            return
+
+        def action(flasher):
+            flasher.write([(wf.PICTURE_LOW if low else wf.PICTURE, wf.picture(name))])
+            if self.link.wait_back().get("imagem_fraca" if low else "imagem") != "sim":
+                raise sw.WatchError("o relógio voltou sem a imagem. Tente de novo.")
+        self.flash("Gravando a imagem", action, "Imagem gravada. Ela aparece com 20% de bateria ou menos." if low
+                   else "A imagem está na tela parada do relógio.")
+
+    def remove_picture(self):
+        def action(flasher):
+            flasher.write([(wf.PICTURE, wf.blank(0x1000)), (wf.PICTURE_LOW, wf.blank(0x1000))])
+            self.link.wait_back()
+        self.flash("Tirando as imagens", action, "A tela da hora voltou ao normal.")
 
     def send_message(self):
         text = " ".join(self.message.get().split())
@@ -516,7 +570,7 @@ class App:
             bad = [name for name, ok, _ in results if not ok]
             return "Tudo passou." if not bad else "Precisa de atenção: " + ", ".join(bad) + "."
         self.report.configure(text="")
-        self.do("Testando bateria, hora, assinatura, Wi-Fi, internet e memória", lambda: check_all(self.link.console), done)
+        self.do("Testando bateria, hora, movimento, assinatura, Wi-Fi, internet e memória", lambda: check_all(self.link.console), done)
 
     def test_colors(self):
         self.do("Olhe para o relógio", lambda: self.link.console.command("cores", timeout=15),
@@ -585,6 +639,10 @@ class App:
             self.volume.set(int(s.get("volume", 80)))
             self.mic.set(int(s.get("microfone", 18)))
             self.url.set(self.url.get() or gateway_url(s))
+            for key, field in self.body.items():
+                field.set(s.get(key, ""))
+            self.raise_on.set(s.get("levantar") != "nao")
+        self.steps.configure(text=health_text(s))
         slot = self.slot.current()
         self.slot["values"] = [f"{i}: {name or 'livre'}" for i, name in enumerate(saved_networks(s), 1)]
         self.slot.current(max(slot, 0))
@@ -595,7 +653,7 @@ class App:
                             f"Versão {r['version']}" + ("" if newer else " (o relógio já está nela ou em uma mais nova)")
                             + (f"\n{r['notes']}" if r.get("notes") else ""))
         self.local.configure(text="Instalar pela primeira vez" if cable and not ours else "Gravar o que compilei")
-        allow = {"ours": ours, "cable": cable, "always": True, "newer": ours and newer,
+        allow = {"picture": "imagem" in s, "has_picture": s.get("imagem") == "sim", "ours": ours, "cable": cable, "always": True, "newer": ours and newer,
                  "backup": cable and not ours and not self.backup.exists(), "restore": cable and wf.check_backup(self.backup)}
         for button, need in self.buttons:
             button.configure(state="normal" if allow[need] and not self.busy else "disabled")
@@ -702,8 +760,34 @@ class App:
         self.entry(p, self.message, 34).grid(row=2, column=1, sticky="ew", padx=16, pady=(28, 0), ipady=6)
         self.button(p, "Mostrar", self.send_message).grid(row=2, column=2, sticky="ew", pady=(28, 0))
         self.label(p, "Aparece na tela com uma vibração, como um aviso.", MUTED, 9).grid(row=3, column=1, sticky="w", padx=16, pady=4)
+        self.label(p, "Tela parada").grid(row=4, column=0, sticky="w", pady=(28, 0))
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=4, column=1, columnspan=2, sticky="w", padx=16, pady=(28, 0))
+        self.button(row, "Pôr uma imagem", self.put_picture, need="picture").pack(side="left")
+        self.button(row, "Para pouca bateria", lambda: self.put_picture(low=True), need="has_picture").pack(side="left", padx=10)
+        self.button(row, "Tirar", self.remove_picture, need="has_picture").pack(side="left")
+        self.label(p, "A hora fica em cima da imagem. Sem toque, a tela apaga em 2 minutos.", MUTED, 9).grid(
+            row=5, column=1, columnspan=2, sticky="w", padx=16, pady=4)
         self.button(p, "Reiniciar o relógio", lambda: self.do("Reiniciando", self.restart, lambda _: "O relógio voltou.")
-                    ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(28, 0))
+                    ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(28, 0))
+
+        p = self.tab("Saúde")
+        self.label(p, "Passos", GREEN, 11).grid(row=0, column=0, sticky="w")
+        self.steps = self.label(p, "", INK, 11, wraplength=self.px(560))
+        self.steps.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 18))
+        self.body = {}
+        for row, (key, name) in enumerate((("altura", "Altura (cm)"), ("peso", "Peso (kg)"), ("meta", "Meta de passos")), 2):
+            self.body[key] = tk.StringVar()
+            self.label(p, name).grid(row=row, column=0, sticky="w", pady=4)
+            self.entry(p, self.body[key], 10).grid(row=row, column=1, sticky="w", padx=16, pady=4, ipady=5)
+        self.raise_on = tk.BooleanVar(value=True)
+        tk.Checkbutton(p, text="Acender a tela ao levantar o pulso", variable=self.raise_on, bg=PANEL, fg=INK, selectcolor=LINE,
+                       activebackground=PANEL, activeforeground=INK, font=("Segoe UI", 10), bd=0, highlightthickness=0
+                       ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 14))
+        self.button(p, "Gravar", self.save_health, main=True).grid(row=6, column=0, sticky="w")
+        self.label(p, "Distância e calorias são estimativas a partir dos passos, da altura e do peso.\n"
+                   "O relógio não tem sensor de batimentos nem de oxigênio.", MUTED, 9
+                   ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(16, 0))
 
         p = self.tab("Conexão")
         self.password, self.url, self.cert, self.tokens, self.person, self.token = (tk.StringVar() for _ in range(6))
@@ -774,7 +858,7 @@ class App:
 
         p = self.tab("Testes")
         for i, (name, text, action) in enumerate((
-                ("Automáticos", "Bateria, hora, assinatura, Wi-Fi, internet e memória. Leva até 1 minuto.", self.test_all),
+                ("Automáticos", "Bateria, hora, movimento, assinatura, Wi-Fi, internet e memória. Leva até 1 minuto.", self.test_all),
                 ("Cores da tela", "Mostra vermelho, verde, azul, branco e preto.", self.test_colors),
                 ("Toque e botões", "Espera um toque na tela e um aperto em cada botão.", self.test_presses),
                 ("Vibração", "Uma vibração longa.", self.test_vibration),
@@ -784,7 +868,7 @@ class App:
             self.label(p, name, INK, 11).grid(row=i * 2, column=0, sticky="w", pady=top)
             self.label(p, text, MUTED, 9).grid(row=i * 2 + 1, column=0, columnspan=2, sticky="w")
             self.button(p, "Testar", action, main=not i).grid(row=i * 2, column=2, rowspan=2, sticky="e", pady=top)
-        self.report = self.label(p, "", INK, 10, height=6)
+        self.report = self.label(p, "", INK, 10, height=7)
         self.report.configure(anchor="nw")
         self.report.grid(row=12, column=0, columnspan=3, sticky="w", pady=(14, 0))
         self.open_tab("Relógio")

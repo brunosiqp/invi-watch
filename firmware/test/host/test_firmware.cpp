@@ -544,9 +544,21 @@ static void testNoticeScreen() {
   u.tap(); u.settle(); CHECK(!u.v.notice && u.on(Screen::Clock) && u.app.take() == Cmd::None);
   u.s.noticeSeq = 2; u.run(20); CHECK(u.v.notice);
   u.run(14000); CHECK(!u.v.notice);                                 // and leaves by itself
-  u.s.session = State::Recording; u.s.noticeSeq = 3; u.run(20);
+  u.s.noticeSeq = 3; u.run(20); u.app.hold(u.now); u.run(20); CHECK(u.on(Screen::Sleep) && !u.v.notice);
+  u.tap(); u.settle(); CHECK(u.on(Screen::Clock));                  // turned off over a notice: one tap lights it
+  u.s.session = State::Recording; u.s.noticeSeq = 4; u.run(20);
   CHECK(u.on(Screen::Listening) && u.v.notice);                     // never interrupts a conversation
   u.tap(); CHECK(u.app.take() == Cmd::Talk);
+}
+
+static void testNoticesDoNotKeepItLit() {
+  Ui u; u.s.picture = true; u.app.swipe(u.now); u.run(20); u.tap(); u.settle();
+  for (int i = 0; i < 5; ++i) { u.run(20000); ++u.s.noticeSeq; u.run(20); CHECK(u.v.notice); }   // the iPhone keeps talking
+  u.run(PICTURE_TO_SLEEP_MS - 5 * 20020 - 1000); CHECK(!u.on(Screen::Sleep));
+  u.run(1000); CHECK(u.on(Screen::Sleep));                          // and it still ends 120 s after the touch
+  ++u.s.noticeSeq; u.run(20); CHECK(u.on(Screen::Picture) && u.v.notice);
+  u.run(9000); CHECK(u.on(Screen::Sleep));                          // lit by a notice: dark when it leaves
+  ++u.s.noticeSeq; u.run(20); u.tap(); u.run(20000); CHECK(u.on(Screen::Picture) && !u.v.notice);  // touched: stays
 }
 
 static void testUpdateScreen() {
@@ -628,6 +640,73 @@ static void testWifiWithoutGateway() {
   u.tap(); u.settle(); CHECK(u.on(Screen::Offline) && u.app.take() == Cmd::None);
 }
 
+static void testSlidesAndWrist() {
+  Ui u; u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Clock));       // without a picture there is nowhere to go
+  u.openInvi(); u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Clock));
+  u.openInvi(); u.app.swipeAway(u.now); u.run(20); CHECK(u.on(Screen::Clock));
+  u.run(CLOCK_TO_SLEEP_MS + 40); u.app.raise(u.now); u.run(20); CHECK(u.on(Screen::Clock));
+  u.run(RAISE_MS + 40); CHECK(u.on(Screen::Sleep));                      // a raised wrist lights it only for a while
+  u.app.raise(u.now); u.run(20); u.tap(); u.settle(); u.run(RAISE_MS); CHECK(u.on(Screen::Clock));  // touching it means staying
+}
+
+static void testRedWhenLow() {
+  Ui u; u.run(20); CHECK(!u.v.low);
+  u.p.percent = RED_BATTERY; u.run(20); CHECK(u.v.low && u.on(Screen::Clock));
+  u.p.percent = RED_BATTERY + 2; u.run(20); CHECK(u.v.low);              // the reading wavers
+  u.p.percent = -1; u.run(20); CHECK(u.v.low);                           // and sometimes fails
+  u.p.percent = RED_BATTERY + 4; u.run(20); CHECK(!u.v.low);
+  u.p.percent = RED_BATTERY + 1; u.run(20); CHECK(!u.v.low);
+  u.p.percent = 5; u.run(20); CHECK(u.v.low);
+  u.p.charging = true; u.run(20); CHECK(!u.v.low);
+  Ui w; w.p.percent = 15; w.s.picture = true; w.run(CLOCK_TO_SLEEP_MS + 40); CHECK(w.on(Screen::Picture) && w.v.low);
+  w.app.swipe(w.now); w.run(20); CHECK(w.on(Screen::Clock) && w.v.low);
+}
+
+static void testPictureScreen() {
+  Ui u; u.s.picture = true; u.app.powerKey(u.now); u.run(20); u.app.powerKey(u.now); u.run(20);
+  CHECK(u.on(Screen::Picture));                                          // the watch wakes on it
+  u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Clock));
+  u.app.swipe(u.now); u.run(20); CHECK(u.on(Screen::Picture));
+  u.app.swipe(u.now); u.tap(); u.settle(); CHECK(u.on(Screen::Clock));   // a tap does not leave the clock
+  u.run(CLOCK_TO_SLEEP_MS); CHECK(u.on(Screen::Picture));                // idle: back to it
+  u.run(PICTURE_TO_SLEEP_MS - CLOCK_TO_SLEEP_MS - 1000); CHECK(u.on(Screen::Picture));
+  u.run(1000); CHECK(u.on(Screen::Sleep));                               // 120 s since the last touch, not since the change
+  u.tap(); u.settle(); CHECK(u.on(Screen::Picture));
+  u.run(PICTURE_TO_SLEEP_MS - 1000); u.tap(); u.settle(); u.run(PICTURE_TO_SLEEP_MS - 1000); CHECK(u.on(Screen::Picture));
+  u.run(1040); CHECK(u.on(Screen::Sleep));
+  u.app.raise(u.now); u.run(RAISE_MS - 1000); CHECK(u.on(Screen::Picture));
+  u.run(1040); CHECK(u.on(Screen::Sleep));                               // the raised wrist is still a short look
+
+  u.s.online = false; u.openInvi(); CHECK(u.on(Screen::Picture) && u.app.take() == Cmd::Retry);  // never "no connection"
+  u.app.swipe(u.now); u.app.button(u.now, u.s); u.run(20); CHECK(u.on(Screen::Picture) && u.app.take() == Cmd::Retry);
+  u.s.denied = true; u.openInvi(); u.run(CONNECTING_MS); CHECK(u.on(Screen::Picture)); u.app.take();
+  u.s.denied = u.s.gateway = false; u.openInvi(); CHECK(u.on(Screen::Picture) && u.app.take() == Cmd::None);
+  u.s.online = u.s.gateway = true; u.openInvi(); CHECK(u.on(Screen::Calm));
+  u.run(CALM_TO_CLOCK_MS + 40); CHECK(u.on(Screen::Picture));
+}
+
+static void testHealth() {
+  Health h;
+  h.count(10); h.tick(0); CHECK(h.record().steps == 10);       // counts before the clock is right
+  h.tick(20000); CHECK(h.record().steps == 10 && h.record().day == 20000);
+  h.count(110); h.count(110); CHECK(h.record().steps == 110);
+  h.count(5); CHECK(h.record().steps == 115);                       // the chip restarted from zero
+  h.tick(20001); CHECK(h.record().steps == 0 && h.record().before[0] == 115);
+  h.count(25); h.tick(20000); CHECK(h.record().steps == 20 && h.record().day == 20001);  // a clock set back a little
+  h.tick(20004); CHECK(h.record().before[2] == 20 && h.record().before[3] == 115 && h.record().before[0] == 0);
+  h.count(30); h.tick(30000);
+  for (uint32_t v : h.record().before) CHECK(v == 0);                    // a long time in a drawer
+  h.tick(20010); CHECK(h.record().day == 20010);                    // the year was wrong and got fixed
+
+  h.motion = Motion::Walking; h.count(1030);
+  CHECK(h.record().steps == 1000 && fabs(h.meters() - 703.8f) < 1 && fabs(h.kcal() - 36) < 1);
+  h.motion = Motion::Running; h.count(2030); CHECK(h.record().runSteps == 1000 && fabs(h.meters() - 1808.8f) < 1);
+
+  Health k; k.restore(h.record()); CHECK(k.record().steps == h.record().steps);
+  Record old = h.record(); old.version = 99; Health m; m.restore(old); CHECK(m.record().steps == 0);
+  k.erase(); CHECK(k.record().steps == 0);
+}
+
 static void testIphoneNotifications() {
   AncsEvent e;
   const uint8_t added[] = {0, 2, 4, 1, 0x78, 0x56, 0x34, 0x12};
@@ -675,10 +754,15 @@ static void testIphoneNotifications() {
 int main() {
   testPairingScreen();
   testWifiWithoutGateway();
+  testSlidesAndWrist();
+  testRedWhenLow();
+  testPictureScreen();
+  testHealth();
   testIphoneNotifications();
   testMicFilter();
   testNavigation();
   testNoticeScreen();
+  testNoticesDoNotKeepItLit();
   testUpdateScreen();
   testBattery();
   testMessages();

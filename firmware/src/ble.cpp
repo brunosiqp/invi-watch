@@ -232,6 +232,10 @@ static int onGap(ble_gap_event* e, void*) {
       ble_store_util_delete_peer(&d.peer_id_addr);
       return BLE_GAP_REPEAT_PAIRING_RETRY;
     case BLE_GAP_EVENT_ENC_CHANGE:
+      // The iPhone may encrypt by itself and never answer our own request, which then expires 30 s later. The link is
+      // already proven: dropping it would only bring the same notifications again.
+      if (e->enc_change.status && trusted && !ble_gap_conn_find(e->enc_change.conn_handle, &d) &&
+          d.sec_state.encrypted && d.sec_state.authenticated) break;
       if (e->enc_change.status || ble_gap_conn_find(e->enc_change.conn_handle, &d)) {
         lastError = e->enc_change.status;
         refuse(e->enc_change.conn_handle, passkey || lastError != BLE_HS_ENOTCONN);  // gave up before the code: no guess

@@ -22,8 +22,13 @@ namespace {
 
 constexpr int W = watch::SCREEN_W, H = watch::SCREEN_H, CX = W / 2;
 // The green of `color a` in the Windows console, and lighter and darker steps of it.
-const lv_color_t GREEN = LV_COLOR_MAKE(22, 198, 12), PALE = LV_COLOR_MAKE(150, 240, 140),
-                 DIM = LV_COLOR_MAKE(17, 140, 10), FAINT = LV_COLOR_MAKE(8, 62, 5);
+// With little battery the same four steps are red. The person's picture is never recoloured:
+// it may have a red version of its own.
+struct Palette { lv_color_t main, pale, dim, faint; };
+const Palette GREENS = {LV_COLOR_MAKE(22, 198, 12), LV_COLOR_MAKE(150, 240, 140), LV_COLOR_MAKE(17, 140, 10), LV_COLOR_MAKE(8, 62, 5)},
+              REDS = {LV_COLOR_MAKE(255, 48, 32), LV_COLOR_MAKE(255, 176, 166), LV_COLOR_MAKE(186, 34, 24), LV_COLOR_MAKE(78, 12, 8)};
+Palette ink = GREENS;
+bool low = false;
 
 // ---- The core: two geodesic spheres and two orbiting rings, drawn as plain lines.
 struct Vec { float x, y, z; };
@@ -81,7 +86,7 @@ void drawCore(lv_event_t* e) {
   int cx = (area.x1 + area.x2) / 2, cy = (area.y1 + area.y2) / 2;
   lv_draw_line_dsc_t line;
   lv_draw_line_dsc_init(&line);
-  line.color = GREEN;
+  line.color = ink.main;
   auto edges = [&](const uint8_t (*edge)[2], int count, int points, float angle, float radius, int width, float glow) {
     Projected p[OUTER];
     for (int i = 0; i < points; ++i) p[i] = project(nodes[i], angle, radius, cx, cy);
@@ -118,7 +123,9 @@ void drawCore(lv_event_t* e) {
 // ---- Widgets of the current screen. Rebuilt when the screen changes, then only updated.
 lv_obj_t *root, *coreObj, *arc, *title, *big, *body, *hint, *foot, *bar, *noticeBox, *noticeText;
 Screen shown = Screen::Sleep;
-bool built = false, rated = false;
+bool built = false;
+int variant = 0;  // the same screen with other buttons
+lv_image_dsc_t picture = {}, pictureLow = {};  // data == nullptr: there is none
 uint32_t since = 0;
 
 void setText(lv_obj_t* label, const char* text) {  // LVGL redraws on every set: skip when equal
@@ -144,6 +151,16 @@ void makeCore(int cy) {
   lv_obj_add_event_cb(coreObj, drawCore, LV_EVENT_DRAW_MAIN, nullptr);
 }
 
+void makeBar(int y, int height) {
+  bar = lv_bar_create(root);
+  lv_obj_set_size(bar, 306, height);
+  lv_obj_set_pos(bar, 52, y);
+  lv_bar_set_range(bar, 0, 1000);
+  lv_obj_set_style_bg_color(bar, ink.faint, LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(bar, ink.main, LV_PART_INDICATOR);
+}
+
 void makeArc(int size, int cy, int width) {
   arc = lv_arc_create(root);
   lv_obj_set_size(arc, size, size);
@@ -154,8 +171,8 @@ void makeArc(int size, int cy, int width) {
   lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
   lv_obj_set_style_arc_width(arc, width, LV_PART_MAIN);
   lv_obj_set_style_arc_width(arc, width, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_color(arc, FAINT, LV_PART_MAIN);
-  lv_obj_set_style_arc_color(arc, GREEN, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(arc, ink.faint, LV_PART_MAIN);
+  lv_obj_set_style_arc_color(arc, ink.main, LV_PART_INDICATOR);
   lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
 }
 
@@ -166,13 +183,27 @@ void button(int x, const char* text, const lv_font_t* font, bool strong) {
   lv_obj_set_pos(b, x, watch::THUMBS_Y - 8);
   lv_obj_set_style_radius(b, 36, 0);
   lv_obj_set_style_border_width(b, 2, 0);
-  lv_obj_set_style_border_color(b, strong ? GREEN : DIM, 0);
-  if (strong) { lv_obj_set_style_bg_color(b, FAINT, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0); }
+  lv_obj_set_style_border_color(b, strong ? ink.main : ink.dim, 0);
+  if (strong) { lv_obj_set_style_bg_color(b, ink.faint, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0); }
   lv_obj_t* l = lv_label_create(b);
   lv_obj_set_style_text_font(l, font, 0);
-  lv_obj_set_style_text_color(l, strong ? PALE : GREEN, 0);
+  lv_obj_set_style_text_color(l, strong ? ink.pale : ink.main, 0);
   lv_label_set_text(l, text);
   lv_obj_center(l);
+}
+
+// Where we are among the two pages: the picture and the clock.
+void makePages(int here) {
+  if (!picture.data) return;
+  for (int i = 0; i < 2; ++i) {
+    lv_obj_t* dot = lv_obj_create(root);
+    lv_obj_remove_style_all(dot);
+    lv_obj_set_size(dot, i == here ? 22 : 7, 7);
+    lv_obj_set_pos(dot, CX - 18 + i * 14 + (i > here ? 15 : 0), 487);
+    lv_obj_set_style_radius(dot, 4, 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(dot, i == here ? ink.main : ink.dim, 0);
+  }
 }
 
 void build(Screen s) {
@@ -181,92 +212,100 @@ void build(Screen s) {
   switch (s) {
     case Screen::Sleep: break;
     case Screen::Boot:
-      title = label(&ui_font_title, GREEN, 210, "INVI");
-      hint = label(&ui_font_mono, DIM, 268, "iniciando");
-      foot = label(&ui_font_mono, FAINT, 440, "");
+      title = label(&ui_font_title, ink.main, 210, "INVI");
+      hint = label(&ui_font_mono, ink.dim, 268, "iniciando");
+      foot = label(&ui_font_mono, ink.faint, 440, "");
       break;
     case Screen::Setup:
-      title = label(&ui_font_title, GREEN, 96, "INVI");
-      body = label(&ui_font_body, PALE, 164, "Este relógio ainda não foi configurado.\n\nLigue o cabo USB no computador e rode o programa de configuração.", 340);
-      foot = label(&ui_font_mono, DIM, 432, "");
+      title = label(&ui_font_title, ink.main, 96, "INVI");
+      body = label(&ui_font_body, ink.pale, 164, "Este relógio ainda não foi configurado.\n\nLigue o cabo USB no computador e rode o programa de configuração.", 340);
+      foot = label(&ui_font_mono, ink.dim, 432, "");
+      break;
+    case Screen::Picture:
+      lv_image_set_src(lv_image_create(root), low ? &pictureLow : &picture);
+      big = label(&ui_font_title, ink.main, 18, "", 170);
+      lv_obj_set_style_bg_color(big, lv_color_black(), 0);   // the hour stays readable over any picture
+      lv_obj_set_style_bg_opa(big, LV_OPA_COVER, 0);
+      makePages(0);
       break;
     case Screen::Clock:
       makeArc(384, 251, 3);
-      big = label(&ui_font_clock, GREEN, 168, "", 400);
-      body = label(&ui_font_mono, GREEN, 300, "");
-      hint = label(&ui_font_mono, DIM, 336, "");
+      big = label(&ui_font_clock, ink.main, 168, "", 400);
+      body = label(&ui_font_mono, ink.main, 300, "");
+      hint = label(&ui_font_mono, ink.dim, 336, "");
+      makePages(1);
       break;
     case Screen::Calm:
       makeCore(225);
-      title = label(&ui_font_mono, GREEN, 44, "INVI");
-      hint = label(&ui_font_mono, GREEN, 414, "toque para falar");
+      title = label(&ui_font_mono, ink.main, 44, "INVI");
+      hint = label(&ui_font_mono, ink.main, 414, "toque para falar");
       break;
     case Screen::Listening:
       makeCore(225);
-      title = label(&ui_font_title, GREEN, 36, "OUVINDO");
-      hint = label(&ui_font_mono, DIM, 402, "toque de novo\nquando terminar");
+      title = label(&ui_font_title, ink.main, 36, "OUVINDO");
+      hint = label(&ui_font_mono, ink.dim, 402, "toque de novo\nquando terminar");
       break;
     case Screen::Thinking:
       makeCore(225);
-      title = label(&ui_font_title, GREEN, 36, "PENSANDO");
-      hint = label(&ui_font_mono, DIM, 414, "");
+      title = label(&ui_font_title, ink.main, 36, "PENSANDO");
+      hint = label(&ui_font_mono, ink.dim, 414, "");
       break;
     case Screen::Speaking:
     case Screen::Answer:
-      title = label(&ui_font_mono, s == Screen::Speaking ? GREEN : DIM, 18, s == Screen::Speaking ? "FALANDO" : "INVI");
-      body = label(&ui_font_body, PALE, 48, "", 366);
+      title = label(&ui_font_mono, s == Screen::Speaking ? ink.main : ink.dim, 18, s == Screen::Speaking ? "FALANDO" : "INVI");
+      body = label(&ui_font_body, ink.pale, 48, "", 366);
       lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
       lv_obj_set_height(body, 364);  // 11 lines: the longest answer (240 characters) fits
-      if (s == Screen::Speaking) hint = label(&ui_font_mono, DIM, 446, "toque para parar");
+      if (s == Screen::Speaking) hint = label(&ui_font_mono, ink.dim, 446, "toque para parar");
       break;
     case Screen::Connecting:
     case Screen::Offline:
-      big = label(&ui_font_icons, s == Screen::Offline ? DIM : GREEN, 118, ICON_WIFI);
-      title = label(&ui_font_title, GREEN, 190, s == Screen::Offline ? "SEM CONEXÃO" : "CONECTANDO");
-      body = label(&ui_font_body, PALE, 252, "", 350);
-      if (s == Screen::Offline) foot = label(&ui_font_mono, DIM, 432, "toque: tentar já");
+      big = label(&ui_font_icons, s == Screen::Offline ? ink.dim : ink.main, 118, ICON_WIFI);
+      title = label(&ui_font_title, ink.main, 190, s == Screen::Offline ? "SEM CONEXÃO" : "CONECTANDO");
+      body = label(&ui_font_body, ink.pale, 252, "", 350);
+      if (s == Screen::Offline) foot = label(&ui_font_mono, ink.dim, 432, "toque: tentar já");
       break;
     case Screen::Charging:
     case Screen::LowBattery:
       makeArc(230, 220, 12);
-      big = label(&ui_font_title, PALE, 198, "");
-      hint = label(&ui_font_icons, GREEN, 132, s == Screen::Charging ? ICON_BOLT : "");
-      title = label(&ui_font_title, GREEN, 362, s == Screen::Charging ? "CARREGANDO" : "BATERIA BAIXA");
-      if (s == Screen::LowBattery) foot = label(&ui_font_mono, DIM, 418, "conecte o carregador");
+      big = label(&ui_font_title, ink.pale, 198, "");
+      hint = label(&ui_font_icons, ink.main, 132, s == Screen::Charging ? ICON_BOLT : "");
+      title = label(&ui_font_title, ink.main, 362, s == Screen::Charging ? "CARREGANDO" : "BATERIA BAIXA");
+      if (s == Screen::LowBattery) foot = label(&ui_font_mono, ink.dim, 418, "conecte o carregador");
       break;
     case Screen::UpdateOffer:
-      title = label(&ui_font_title, GREEN, 56, "ATUALIZAÇÃO");
-      hint = label(&ui_font_mono, DIM, 108, "");
-      body = label(&ui_font_body, PALE, 156, "", 346);
+      title = label(&ui_font_title, ink.main, 56, "ATUALIZAÇÃO");
+      hint = label(&ui_font_mono, ink.dim, 108, "");
+      body = label(&ui_font_body, ink.pale, 156, "", 346);
       lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
       lv_obj_set_height(body, 196);
-      foot = label(&ui_font_mono, GREEN, 366, "Instalar agora?");
+      foot = label(&ui_font_mono, ink.main, 366, "Instalar agora?");
       button(32, "Depois", &ui_font_body, false);
       button(212, "Instalar", &ui_font_body, true);
       break;
     case Screen::Pairing:
-      title = label(&ui_font_title, GREEN, 56, "BLUETOOTH");
-      big = label(&ui_font_clock, PALE, 146, "", 400);
+      title = label(&ui_font_title, ink.main, 56, "BLUETOOTH");
+      big = label(&ui_font_clock, ink.pale, 146, "", 400);
       lv_obj_set_style_text_line_space(big, 18, 0);
-      body = label(&ui_font_body, PALE, 170, "", 346);
-      hint = label(&ui_font_mono, GREEN, 366, "");
+      body = label(&ui_font_body, ink.pale, 170, "", 346);
+      hint = label(&ui_font_mono, ink.main, 366, "");
       break;
     case Screen::Updating:
-      title = label(&ui_font_title, GREEN, 130, "ATUALIZANDO");
-      hint = label(&ui_font_mono, GREEN, 206, "");
-      bar = lv_bar_create(root);
-      lv_obj_set_size(bar, 306, 14);
-      lv_obj_set_pos(bar, 52, 246);
-      lv_bar_set_range(bar, 0, 1000);
-      lv_obj_set_style_bg_color(bar, FAINT, LV_PART_MAIN);
-      lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-      lv_obj_set_style_bg_color(bar, GREEN, LV_PART_INDICATOR);
-      foot = label(&ui_font_mono, DIM, 296, "não desligue o relógio\ne deixe o iPhone por perto");
+      title = label(&ui_font_title, ink.main, 130, "ATUALIZANDO");
+      hint = label(&ui_font_mono, ink.main, 206, "");
+      makeBar(246, 14);
+      foot = label(&ui_font_mono, ink.dim, 296, "não desligue o relógio\ne deixe o iPhone por perto");
       break;
   }
 }
 
-void arcTo(int value) { if (lv_arc_get_value(arc) != value) lv_arc_set_value(arc, value); }
+// 12345 -> "12.345"
+void number(char* out, size_t size, uint32_t n) {
+  if (n < 1000) snprintf(out, size, "%u", (unsigned)n);
+  else snprintf(out, size, "%u.%03u", (unsigned)(n / 1000), (unsigned)(n % 1000));
+}
+
+void arcTo(int value) { if (arc && lv_arc_get_value(arc) != value) lv_arc_set_value(arc, value); }
 
 }  // namespace
 
@@ -285,7 +324,7 @@ void uiBegin() {
   lv_obj_set_style_max_height(noticeBox, 300, 0);
   lv_obj_set_style_bg_color(noticeBox, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(noticeBox, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_color(noticeBox, GREEN, 0);
+  lv_obj_set_style_border_color(noticeBox, ink.main, 0);
   lv_obj_set_style_border_width(noticeBox, 2, 0);
   lv_obj_set_style_border_side(noticeBox, LV_BORDER_SIDE_BOTTOM, 0);
   lv_obj_set_style_pad_hor(noticeBox, 34, 0);
@@ -293,24 +332,46 @@ void uiBegin() {
   noticeText = lv_label_create(noticeBox);
   lv_obj_set_width(noticeText, W - 68);
   lv_obj_set_style_text_font(noticeText, &ui_font_body, 0);
-  lv_obj_set_style_text_color(noticeText, GREEN, 0);
+  lv_obj_set_style_text_color(noticeText, ink.main, 0);
   lv_label_set_text(noticeText, "");
   lv_obj_set_style_opa(noticeBox, LV_OPA_TRANSP, 0);
+}
+
+void uiPictures(const uint16_t* pixels, const uint16_t* whenLow) {
+  picture.header.magic = LV_IMAGE_HEADER_MAGIC;
+  picture.header.cf = LV_COLOR_FORMAT_RGB565;
+  picture.header.w = W;
+  picture.header.h = H;
+  picture.header.stride = W * 2;
+  picture.data_size = W * H * 2;
+  pictureLow = picture;
+  picture.data = (const uint8_t*)pixels;
+  pictureLow.data = (const uint8_t*)whenLow;
+  built = false;
 }
 
 void uiUpdate(const watch::View& view, const watch::Snapshot& snap, const watch::Power& power,
               const UiClock& clock, uint32_t now, float level, const char* fw) {
   static const char* const MONTHS[] = {"JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"};
   static const char* const DAYS[] = {"DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"};
-  char t[320];
-  bool rate = view.screen == Screen::Answer && snap.canRate;
-  if (!built || view.screen != shown || rate != rated) {
+  char t[320], n[24];
+  bool red = view.low && (view.screen != Screen::Picture || pictureLow.data);
+  if (red != low) {
+    low = red;
+    ink = low ? REDS : GREENS;
+    lv_obj_set_style_border_color(noticeBox, ink.main, 0);
+    lv_obj_set_style_text_color(noticeText, ink.main, 0);
+    built = false;
+  }
+  int wanted = view.screen == Screen::Answer ? snap.canRate : 0;
+  if (!built || view.screen != shown || wanted != variant) {
+    variant = wanted;
     build(view.screen);
-    if (rate) {
+    if (view.screen == Screen::Answer && variant) {
       button(32, ICON_UP, &ui_font_icons, false);
       button(212, ICON_DOWN, &ui_font_icons, false);
     }
-    shown = view.screen; rated = rate; built = true; since = now;
+    shown = view.screen; built = true; since = now;
   }
 
   switch (shown) {
@@ -322,6 +383,7 @@ void uiUpdate(const watch::View& view, const watch::Snapshot& snap, const watch:
       snprintf(t, sizeof t, "v%s", fw);
       setText(foot, t);
       break;
+    case Screen::Picture:
     case Screen::Clock:
       if (clock.valid) {
         snprintf(t, sizeof t, "%02d:%02d", clock.hour % 24, clock.minute % 60);
@@ -336,6 +398,10 @@ void uiUpdate(const watch::View& view, const watch::Snapshot& snap, const watch:
       }
       if (power.percent >= 0) snprintf(t, sizeof t, "%s%d%%", snap.online ? "• " : "", power.percent);
       else snprintf(t, sizeof t, "%s", snap.online ? "•" : "");
+      if (snap.motionSensor) {
+        number(n, sizeof n, snap.steps);
+        snprintf(t + strlen(t), sizeof t - strlen(t), "\n%s passos", n);
+      }
       setText(hint, t);
       break;
     case Screen::Thinking: {

@@ -1,11 +1,13 @@
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import textwrap
 import time
 import unittest
 import urllib.error
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -212,6 +214,20 @@ class WindowTest(unittest.TestCase):
         self.assertIn("Bateria, Internet", self.act(self.app.test_all))
         self.assertIn("inspeciona", self.app.report["text"])
 
+    def test_steps_and_body(self):
+        import watch_app
+        self.assertIn("6.482 passos, cerca de 4,56 km", self.app.steps["text"])
+        self.assertEqual(self.app.body["altura"].get(), "170")
+        self.app.body["altura"].set("182")
+        self.app.raise_on.set(False)
+        self.act(self.app.save_health)
+        self.assertEqual((self.link.demo.values["altura"], self.link.demo.values["levantar"]), ("182", "0"))
+        self.app.body["peso"].set("setenta")
+        self.app.body["altura"].set("190")
+        self.assertIn("Peso: use", self.act(self.app.save_health))
+        self.assertEqual(self.link.demo.values["altura"], "182")             # all or nothing
+        self.assertEqual(watch_app.health_text({}), "—")                     # an older firmware
+
     def test_touch_and_buttons(self):
         self.assertIn("respondem", self.act(self.app.test_presses))
 
@@ -266,6 +282,35 @@ class PcWifiTest(unittest.TestCase):
         for auth, protected, message in (("WPA2", None, "usuário"), ("WPA2PSK", "true", "não liberou"), ("WPA2PSK", None, "não liberou")):
             with self.assertRaisesRegex(pc_wifi.WifiError, message):
                 self.profile(auth, protected)
+
+
+class PictureTest(unittest.TestCase):
+    def test_pixels_as_the_firmware_reads_them(self):
+        w, h = wf.SCREEN
+        data = wf.pack_picture(bytes((255, 0, 0)) + bytes((0, 255, 0)) + bytes((0, 0, 255)) + bytes((w * h - 3) * 3))
+        magic, width, height, crc = struct.unpack("<8sHHI", data[:16])
+        self.assertEqual((magic, width, height), (b"INVIPIC1", 410, 502))
+        self.assertEqual(crc, zlib.crc32(data[16:]))
+        self.assertEqual(struct.unpack("<4H", data[16:24]), (0xF800, 0x07E0, 0x001F, 0))
+        self.assertLessEqual(wf.PICTURE + len(data), wf.PICTURE_LOW)
+        self.assertLessEqual(wf.PICTURE_LOW + len(data), 0xFF0000)
+        with self.assertRaises(wf.FlashError):
+            wf.pack_picture(b"123")
+
+    def test_the_whole_picture_fits_without_stretching(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("sem Pillow")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "alta.png"
+            Image.new("RGB", (864, 1152), (255, 255, 255)).save(path)
+            row = struct.unpack("<410H", wf.picture(path)[16 + 250 * 820:16 + 251 * 820])
+            self.assertEqual((row[0], row[205], row[409]), (0, 0xFFFF, 0))
+            self.assertIn(row.count(0xFFFF), range(374, 380))
+            path.write_bytes(b"nao sou imagem")
+            with self.assertRaises(wf.FlashError):
+                wf.picture(path)
 
 
 if __name__ == "__main__":

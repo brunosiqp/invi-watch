@@ -6,7 +6,9 @@
 #include "audio.h"
 #include "ble.h"
 #include "device.h"
+#include "health.h"
 #include "net.h"
+#include "picture.h"
 
 Settings settings;
 static const char* const SPACE = "invi";
@@ -51,6 +53,7 @@ static bool fromHex(const String& hex, String& out) {
 }
 
 static bool store(const String& key, const String& value) {
+  if (key == "altura" || key == "peso" || key == "meta" || key == "levantar") return healthStore(key, value.toInt());
   static const char* const TEXT_KEYS[] = {"ssid1", "pass1", "ssid2", "pass2", "ssid3", "pass3",
                                           "host", "path", "cert", "token", "device"};
   Preferences p;
@@ -84,8 +87,12 @@ static void info() {
   const watch::Power& power = devicePower();
   Serial.printf("bateria=%d\ncarregando=%s\nhora=%lld\n", power.percent, power.charging ? "sim" : "nao", (long long)time(nullptr));
   const Presses& n = devicePresses();
-  Serial.printf("toques=%u\nbotao_lateral=%u\nbotao_liga=%u\n", (unsigned)n.touch, (unsigned)n.side, (unsigned)n.power);
+  Serial.printf("toques=%u\nbotao_lateral=%u\nbotao_liga=%u\navisos=%u\n", (unsigned)n.touch, (unsigned)n.side,
+                (unsigned)n.power, (unsigned)n.notices);
   Serial.printf("bluetooth=%s\navisos_iphone=%s\n", bleStatus(), bleNotifications() ? "sim" : "nao");
+  healthReport(Serial);
+  Serial.printf("imagem=%s\nimagem_fraca=%s\n", pictureOn(PICTURE_USUAL) ? "sim" : "nao", pictureOn(PICTURE_LOW) ? "sim" : "nao");
+  for (int i = 0; i < 6; ++i) Serial.printf("pausa_%s=%u\n", deviceStalls()[i].part, (unsigned)deviceStalls()[i].ms);
   Serial.printf("memoria_livre=%u\nmemoria_minima=%u\npsram_livre=%u\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getFreePsram());
 }
@@ -116,6 +123,7 @@ static void run(const String& line) {
     Preferences p;
     ok = p.begin(SPACE, false) && p.clear();
     p.end();
+    healthErase();
   } else if (cmd == "reiniciar") {
     Serial.println("ok");
     Serial.flush();
@@ -128,6 +136,9 @@ static void run(const String& line) {
   else if (cmd == "internet") netTestInternet(Serial);
   else if (cmd == "vibrar") deviceVibrate();
   else if (cmd == "cores") deviceShowColors();
+  else if (cmd == "tela") Serial.printf("tela=%s\n", deviceScreen());
+  else if (cmd == "gesto") ok = deviceGesture(rest);
+  else if (cmd == "sensores") healthSensors(Serial);
   else if (cmd == "bluetooth" && rest == "estado") bleReport(Serial);
   else if (cmd == "bluetooth") ok = rest == "parear" ? blePair() : rest == "esquecer" && bleForget();
   else if (cmd == "hora") ok = deviceSetClock((time_t)atoll(rest.c_str()));

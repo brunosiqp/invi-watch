@@ -161,5 +161,27 @@ class SetupWatchTest(unittest.TestCase):
             sw.Console(argparse.Namespace(write=lambda d: None, readline=lambda: b"")).command("info", timeout=0.05)
 
 
+class LateAnswerTest(unittest.TestCase):
+    def test_an_old_answer_is_not_taken_for_the_next_one(self):
+        class Serial:
+            def __init__(self):
+                self.data = b"hora=1\nok\nhora=2\nok\n"      # two questions we had given up on
+
+            in_waiting = property(lambda self: len(self.data))
+
+            def read(self, size):
+                out, self.data = self.data[:size], self.data[size:]
+                return out
+
+            def write(self, data):
+                self.data += b"tela=relogio\nok\n"
+
+            def reset_input_buffer(self):
+                self.data = b""
+        port = sw.LinePort(Serial())
+        port.readline()                                       # one of them is already half read
+        self.assertEqual(sw.Console(port).command("tela"), ["tela=relogio"])
+
+
 if __name__ == "__main__":
     unittest.main()

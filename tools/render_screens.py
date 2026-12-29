@@ -3,6 +3,8 @@
   python tools/render_screens.py --lvgl PATH_TO_LVGL --out screens/
   python tools/render_screens.py --lvgl PATH_TO_LVGL --out screens/ --cc "python -m ziglang cc" --cxx "python -m ziglang c++"
 
+Add --picture IMAGE to see your own picture on the idle screen, exactly as the watch will show it.
+
 PATH_TO_LVGL is a checkout of LVGL 9.6.0; after a firmware build there is one in
 firmware/.pio/libdeps/t-watch-ultra/lvgl. Compiled objects are cached in firmware/.pio/host.
 """
@@ -44,7 +46,11 @@ def main():
     ap.add_argument("--out", default="screens")
     ap.add_argument("--cc", default="gcc")
     ap.add_argument("--cxx", default="g++")
+    ap.add_argument("--picture", help="an image file for the idle screen")
+    ap.add_argument("--picture-low", help="and another one for low battery")
     args = ap.parse_args()
+    if args.picture_low and not args.picture:
+        ap.error("--picture-low needs --picture")
     lvgl, out, cache = Path(args.lvgl).resolve(), Path(args.out), FW / ".pio" / "host"
     out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
@@ -67,7 +73,13 @@ def main():
     subprocess.run(shlex.split(args.cxx) + ["-std=c++17"] + FLAGS + include + [
         str(FW / "test" / "host" / "render_screens.cpp"), str(FW / "lib" / "watchui" / "watchui.cpp"),
         f"@{response.as_posix()}", "-lm", "-o", str(exe)], check=True)
-    subprocess.run([str(exe), str(out)], check=True)
+    command = [str(exe), str(out)]
+    for i, image in enumerate(filter(None, (args.picture, args.picture_low))):
+        import watch_flash
+        packed = cache / f"picture{i}.raw"
+        packed.write_bytes(watch_flash.picture(image))
+        command.append(str(packed))
+    subprocess.run(command, check=True)
     for raw in sorted(out.glob("*.rgb565")):
         png(raw.with_suffix(".png"), raw.read_bytes())
         raw.unlink()

@@ -53,6 +53,12 @@ class LinePort:
     def write(self, data):
         return self.port.write(data)
 
+    def drain(self):
+        """Joga fora o que já chegou. O relógio leva uns segundos para ligar e responde depois às perguntas de que
+        já desistimos; sem isto, cada resposta velha valeria para a pergunta seguinte."""
+        self.pending = b""
+        self.port.reset_input_buffer()
+
     def close(self):
         self.port.close()
 
@@ -64,6 +70,8 @@ class Console:
         self.port = port
 
     def command(self, line, timeout=10):
+        if hasattr(self.port, "drain"):
+            self.port.drain()
         self.port.write(line.encode("ascii") + b"\n")
         lines, end = [], time.monotonic() + timeout
         while time.monotonic() < end:

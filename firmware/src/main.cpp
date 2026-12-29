@@ -4,6 +4,8 @@
 //                  bus and LVGL: nothing else may touch them.
 //   net.cpp        Wi-Fi, gateway, updates (own task, core 0)
 //   audio.cpp      microphone and speaker
+//   health.cpp     steps and "raise to look"
+//   picture.cpp    the person's own pictures for the idle screen
 //   ble.cpp        Bluetooth pairing with the iPhone and its notifications
 //   settings.cpp   what is stored in flash, and the USB console
 //   lib/watchproto protocol, conversation, updates and navigation, with host tests
@@ -18,7 +20,9 @@
 #include "audio.h"
 #include "ble.h"
 #include "device.h"
+#include "health.h"
 #include "net.h"
+#include "picture.h"
 #include "settings.h"
 
 using namespace watch;
@@ -26,11 +30,15 @@ using namespace watch;
 constexpr uint8_t BRIGHTNESS = 170;
 constexpr uint32_t HOLD_MS = 650;
 constexpr int SLIP_PX = 45;          // a finger that moved more than this was not a tap
+constexpr int SWIPE_PX = 80;
 constexpr time_t TIME_IS_REAL = 1782864000;  // 2026-07-01: anything earlier is an unset clock
 
 static App app;
+static View view;
+static uint32_t loopAt;   // the instant of this turn of the loop: every gesture must use it
 static Snapshot snap;
 static Power power;
+static int pretendPercent;  // a test over the cable: 0 = the real battery
 static lv_indev_t* touch;
 static bool bootPressed, powerPressed, screenOn = true;
 static Presses presses;
@@ -59,16 +67,23 @@ static void readTouch(uint32_t now) {
     app.hold(now);
   }
   if (!pressed && down && !held && still) app.tap(now, start.x, start.y, snap);
+  int dx = last.x - start.x, dy = last.y - start.y;
+  if (!pressed && down && !held && abs(dx) >= SWIPE_PX && abs(dx) > abs(dy)) app.swipe(now);
+  else if (!pressed && down && !held && abs(dy) >= SWIPE_PX && abs(dy) > abs(dx)) app.swipeAway(now);
   down = pressed;
 }
 
 static void readPower(uint32_t now) {
   static uint32_t next;
-  if ((int32_t)(now - next) < 0) return;
+  static bool lit;
+  bool woke = screenOn && !lit;      // shows a fresh number, and the right colour
+  lit = screenOn;
+  if (!woke && (int32_t)(now - next) < 0) return;
   next = now + (screenOn ? 5000 : 30000);
   float percent = instance.getBatteryPercent();
   power.percent = percent >= 0 && percent <= 100 ? (int)percent : -1;
   power.charging = instance.isCharging();
+  if (pretendPercent) { power.percent = pretendPercent; power.charging = false; }
 }
 
 // The RTC keeps the hour while the watch is off; the network corrects it when there is one.
@@ -84,9 +99,41 @@ static void clockFromRtc() {
   settimeofday(&tv, nullptr);
 }
 
+// The longest time each part of the loop held the screen. Shown by "info": a frozen watch explains itself.
+static Stall stalls[6] = {{"aparelho", 0}, {"console", 0}, {"bluetooth", 0}, {"movimento", 0}, {"gestos", 0}, {"tela", 0}};
+static uint32_t markAt;
+static void mark(int part) {
+  uint32_t now = millis();
+  if (now - markAt > stalls[part].ms) stalls[part].ms = now - markAt;
+  markAt = now;
+}
+const Stall* deviceStalls() { return stalls; }
+
 const Power& devicePower() { return power; }
 const Presses& devicePresses() { return presses; }
 void deviceVibrate() { vibrate(47); }
+
+const char* deviceScreen() {
+  static const char* const NAMES[] = {"iniciando", "configurar", "relogio", "invi", "ouvindo", "pensando", "falando", "resposta",
+                                      "conectando", "sem_conexao", "carregando", "bateria_baixa", "atualizacao", "atualizando",
+                                      "pareando", "apagada", "imagem"};
+  static_assert(sizeof NAMES / sizeof *NAMES == (size_t)Screen::Picture + 1, "one name per screen");
+  return NAMES[(size_t)view.screen];
+}
+
+bool deviceGesture(const String& name) {
+  uint32_t now = loopAt;
+  int x, y;
+  if (sscanf(name.c_str(), "toque %d %d", &x, &y) == 2) app.tap(now, x, y, snap);
+  else if (sscanf(name.c_str(), "bateria %d", &x) == 1 && x >= 0 && x <= 100) pretendPercent = x;
+  else if (name == "lateral") app.swipe(now);
+  else if (name == "baixo") app.swipeAway(now);
+  else if (name == "segurar") app.hold(now);
+  else if (name == "lado") bootPressed = true;
+  else if (name == "liga") powerPressed = true;
+  else return false;
+  return true;
+}
 
 bool deviceSetClock(time_t utc) {
   if (utc < TIME_IS_REAL) return false;
@@ -168,7 +215,7 @@ void setup() {
   settingsLoad();
 
   LilyGoDeviceInitOptions o = instance.getDefaultInitOptions();
-  o.initFatfs = o.initNfc = o.initGps = o.initRadio = o.initSd = o.initSensor = false;  // unused: saves battery
+  o.initFatfs = o.initNfc = o.initGps = o.initRadio = o.initSd = o.initSensor = false;  // unused here: saves battery; the motion chip starts in healthBegin()
   instance.begin(o);
   beginLvglHelper(instance);
   for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
@@ -178,9 +225,11 @@ void setup() {
   clockFromRtc();
 
   uiBegin();
+  uiPictures(pictureLoad(PICTURE_USUAL), pictureLoad(PICTURE_LOW));
   uiUpdate(View(), snap, power, UiClock(), millis(), 0, FIRMWARE_VERSION);
   lv_refr_now(nullptr);
   instance.setBrightness(BRIGHTNESS);
+  healthBegin();
 
   audioBegin();
   netBegin();
@@ -188,24 +237,36 @@ void setup() {
 }
 
 void loop() {
-  uint32_t now = millis();
+  uint32_t now = loopAt = markAt = millis();
   instance.loop();
+  mark(0);
   consoleLoop();
+  mark(1);
   readPower(now);
   netSnapshot(snap);
+  mark(0);
   bleLoop(now);
   bleSnapshot(snap);
+  mark(2);
+  healthLoop(now);
+  mark(3);
+  healthSnapshot(snap);
+  snap.picture = pictureOn(PICTURE_USUAL);
+  presses.notices = snap.noticeSeq;
 
-  View view = app.update(now, snap, power);
+  view = app.update(now, snap, power);
   readTouch(now);
   if (bootPressed) { bootPressed = false; app.button(now, snap); }
   if (powerPressed) { powerPressed = false; app.powerKey(now); }
+  if (healthRaised()) app.raise(now);
   netCommand(app.take());
+  mark(4);
 
   if (view.screen != Screen::Sleep) screenPower(true);
   feel(view.screen);
   uiUpdate(view, snap, power, readClock(now), now, audioLevel(), FIRMWARE_VERSION);
   lv_timer_handler();
   if (view.screen == Screen::Sleep) screenPower(false);
+  mark(5);
   delay(screenOn ? 5 : 40);
 }
