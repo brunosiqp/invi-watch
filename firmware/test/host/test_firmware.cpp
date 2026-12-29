@@ -5,6 +5,7 @@
 
 #include "../../lib/watchproto/session.h"
 #include "../../lib/watchproto/ws.h"
+#include "../../lib/watchproto/ancs.h"
 #include "../../lib/watchproto/app.h"
 #include "../../lib/watchproto/mic.h"
 #include "golden.h"
@@ -489,7 +490,7 @@ static void testWebSocket() {
 // ---- Navigation. `ui` walks the clock the way the firmware loop does.
 struct Ui {
   App app; Snapshot s; Power p; uint32_t now = 1000; View v;
-  Ui() { s.configured = s.wifi = s.online = true; p.percent = 80; run(BOOT_MS + 100); }
+  Ui() { s.configured = s.gateway = s.wifi = s.online = true; p.percent = 80; run(BOOT_MS + 100); }
   void run(uint32_t ms) { for (uint32_t end = now + ms; now < end; now += 20) v = app.update(now, s, p); }
   void tap(int x = 200, int y = 200) { app.tap(now, x, y, s); }
   void settle() { run(DOUBLE_TAP_MS + 40); }
@@ -609,7 +610,72 @@ static void testMicFilter() {
   }
 }
 
+static void testPairingScreen() {
+  Ui u; u.run(CLOCK_TO_SLEEP_MS + 40); CHECK(u.on(Screen::Sleep));
+  u.s.pairing = true; u.run(20); CHECK(u.on(Screen::Pairing));          // wakes the screen to show the code
+  u.run(CLOCK_TO_SLEEP_MS * 3); CHECK(u.on(Screen::Pairing));           // and stays while the person types it
+  u.tap(); u.app.hold(u.now); u.app.powerKey(u.now); u.app.button(u.now, u.s); u.settle();
+  CHECK(u.on(Screen::Pairing) && u.app.take() == Cmd::None);
+  u.s.session = State::Recording; u.run(20); CHECK(u.on(Screen::Listening));
+  u.s.session = State::Idle; u.s.pairing = false; u.run(20); CHECK(!u.on(Screen::Pairing));
+  Ui n; n.s.configured = false; n.s.pairing = true; n.run(20); CHECK(n.on(Screen::Pairing));
+  n.s.pairing = false; n.run(20); CHECK(n.on(Screen::Setup));
+}
+
+static void testWifiWithoutGateway() {
+  Ui u; u.s.gateway = u.s.online = false; u.run(20); CHECK(u.on(Screen::Clock));   // still a watch
+  u.openInvi(); CHECK(u.on(Screen::Offline) && u.app.take() == Cmd::None);          // says what is missing at once
+  u.tap(); u.settle(); CHECK(u.on(Screen::Offline) && u.app.take() == Cmd::None);
+}
+
+static void testIphoneNotifications() {
+  AncsEvent e;
+  const uint8_t added[] = {0, 2, 4, 1, 0x78, 0x56, 0x34, 0x12};
+  CHECK(parseAncsEvent(added, 8, e) && e.worthIt && !e.call && e.uid == 0x12345678);
+  CHECK(!parseAncsEvent(added, 7, e));
+  uint8_t other[8]; memcpy(other, added, 8);
+  other[1] = 1; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);          // silenced
+  other[1] = 4; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);          // already there when we connected
+  other[1] = 0; other[0] = 2; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);   // removed
+  other[0] = 0; other[2] = 1; parseAncsEvent(other, 8, e); CHECK(e.worthIt && e.call);
+
+  uint8_t request[ANCS_REQUEST];
+  ancsRequest(0x12345678, request);
+  const uint8_t expected[] = {0, 0x78, 0x56, 0x34, 0x12, 1, 64, 0, 3, 200, 0};
+  CHECK(!memcmp(request, expected, sizeof expected));
+
+  std::string title = "Ana \xF0\x9F\x98\x80", message = "J\xC3\xA1 chego\nem \xE2\x80\x9C" "5\xE2\x80\x9D min\xE2\x80\xA6";
+  std::string r("\0\x78\x56\x34\x12\x01", 6);
+  r += (char)title.size(); r += '\0'; r += title; r += '\x03'; r += (char)message.size(); r += '\0'; r += message;
+  for (size_t piece = 1; piece <= r.size(); ++piece) {                    // however the radio cuts it
+    AncsReply reply; reply.begin(0x12345678);
+    AncsReply::Result got = AncsReply::More;
+    for (size_t i = 0; i < r.size(); i += piece) {
+      CHECK(got == AncsReply::More);
+      got = reply.feed((const uint8_t*)r.data() + i, r.size() - i < piece ? r.size() - i : piece);
+    }
+    CHECK(got == AncsReply::Done);
+    char text[256];
+    reply.text(text, sizeof text);
+    CHECK(std::string(text) == "Ana: J\xC3\xA1 chego em \"5\" min...");
+    for (size_t cap = 1; cap < 40; ++cap) {                               // small screens never get half a letter
+      char small[40]; memset(small, 'x', sizeof small);
+      size_t n = reply.text(small, cap);
+      CHECK(n < cap && small[n] == 0 && (n == 0 || (uint8_t)small[n - 1] != 0xC3));
+    }
+  }
+  AncsReply bad; bad.begin(7);
+  CHECK(bad.feed((const uint8_t*)r.data(), r.size()) == AncsReply::Bad);  // an answer to something else
+  std::string longer = r; longer[6] = (char)0xFF; longer[7] = (char)0xFF;
+  bad.begin(0x12345678); CHECK(bad.feed((const uint8_t*)longer.data(), longer.size()) == AncsReply::Bad);
+  std::vector<uint8_t> flood(400, 0);
+  bad.begin(0); CHECK(bad.feed(flood.data(), flood.size()) == AncsReply::Bad);
+}
+
 int main() {
+  testPairingScreen();
+  testWifiWithoutGateway();
+  testIphoneNotifications();
   testMicFilter();
   testNavigation();
   testNoticeScreen();

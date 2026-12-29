@@ -4,6 +4,7 @@
 //                  bus and LVGL: nothing else may touch them.
 //   net.cpp        Wi-Fi, gateway, updates (own task, core 0)
 //   audio.cpp      microphone and speaker
+//   ble.cpp        Bluetooth pairing with the iPhone and its notifications
 //   settings.cpp   what is stored in flash, and the USB console
 //   lib/watchproto protocol, conversation, updates and navigation, with host tests
 //   lib/watchui    the drawing, also rendered on a PC by tools/render_screens.py
@@ -15,6 +16,7 @@
 #include <watchui.h>
 
 #include "audio.h"
+#include "ble.h"
 #include "device.h"
 #include "net.h"
 #include "settings.h"
@@ -31,10 +33,11 @@ static Snapshot snap;
 static Power power;
 static lv_indev_t* touch;
 static bool bootPressed, powerPressed, screenOn = true;
+static Presses presses;
 
 static void onEvent(const DeviceEvent& e, void*) {
-  if (e.type == BUTTON_EVENT && e.payload.button.event == BUTTON_EVENT_CLICK) bootPressed = true;
-  if (e.type == POWER_EVENT && e.payload.pmu == PMU_EVENT_KEY_CLICKED) powerPressed = true;
+  if (e.type == BUTTON_EVENT && e.payload.button.event == BUTTON_EVENT_CLICK) { bootPressed = true; ++presses.side; }
+  if (e.type == POWER_EVENT && e.payload.pmu == PMU_EVENT_KEY_CLICKED) { powerPressed = true; ++presses.power; }
 }
 
 static void vibrate(uint8_t effect) {  // DRV2605 library: 1 strong click, 7 soft bump, 14 strong buzz, 47 long buzz
@@ -49,7 +52,7 @@ static void readTouch(uint32_t now) {
   if (!touch) return;
   bool pressed = lv_indev_get_state(touch) == LV_INDEV_STATE_PRESSED;
   if (pressed) lv_indev_get_point(touch, &last);
-  if (pressed && !down) { start = last; since = now; held = false; }
+  if (pressed && !down) { start = last; since = now; held = false; ++presses.touch; }
   bool still = abs(last.x - start.x) < SLIP_PX && abs(last.y - start.y) < SLIP_PX;
   if (pressed && down && !held && still && now - since >= HOLD_MS) {
     held = true;
@@ -82,6 +85,8 @@ static void clockFromRtc() {
 }
 
 const Power& devicePower() { return power; }
+const Presses& devicePresses() { return presses; }
+void deviceVibrate() { vibrate(47); }
 
 bool deviceSetClock(time_t utc) {
   if (utc < TIME_IS_REAL) return false;
@@ -126,6 +131,20 @@ static void screenPower(bool on) {
   }
 }
 
+void deviceShowColors() {
+  screenPower(true);
+  lv_obj_t* sheet = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(sheet);
+  lv_obj_set_size(sheet, SCREEN_W, SCREEN_H);
+  lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
+  for (uint32_t color : {0xFF0000u, 0x00FF00u, 0x0000FFu, 0xFFFFFFu, 0x000000u}) {
+    lv_obj_set_style_bg_color(sheet, lv_color_hex(color), 0);
+    lv_refr_now(nullptr);
+    delay(800);
+  }
+  lv_obj_delete(sheet);
+}
+
 // What the wrist should feel. One place, so nothing vibrates twice for the same event.
 static void feel(Screen screen) {
   static Screen before = Screen::Boot;
@@ -165,6 +184,7 @@ void setup() {
 
   audioBegin();
   netBegin();
+  bleBegin();
 }
 
 void loop() {
@@ -173,6 +193,8 @@ void loop() {
   consoleLoop();
   readPower(now);
   netSnapshot(snap);
+  bleLoop(now);
+  bleSnapshot(snap);
 
   View view = app.update(now, snap, power);
   readTouch(now);

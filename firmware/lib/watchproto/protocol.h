@@ -88,6 +88,7 @@ class Parser {
   enum Result { NeedMore, GotFrame, Error };
 
   Parser(uint8_t* storage, size_t capacity) : buf_(storage), cap_(capacity) {}
+  void use(uint8_t* storage, size_t capacity) { buf_ = storage; cap_ = capacity; reset(); }
 
   // Forget a half-received frame. Needed whenever the connection is replaced.
   void reset() { have_ = 0; got_ = 0; size_ = 0; done_ = false; }

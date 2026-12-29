@@ -32,7 +32,9 @@ python tools/watch_app.py
 ```
 
 Na aba **Atualização**, *Instalar pela primeira vez* guarda uma cópia completa do que veio de fábrica e só então
-grava. Depois, **Testes** cobre o passo 3 e **Conexão** o passo 4. Para conhecer o programa sem o relógio, use `--demo`.
+grava. Depois, **Testes** cobre o passo 3, **Conexão** o passo 4 e **iPhone** o pareamento do Bluetooth. Em **Conexão**,
+*Usar a rede deste computador* passa ao relógio o Wi-Fi em que o computador está, com a senha que o Windows já guarda
+(ela não é mostrada). Para conhecer o programa sem o relógio, use `--demo`.
 Os passos abaixo fazem o mesmo pela linha de comando.
 
 ## 1. Guardar o que veio de fábrica
@@ -62,9 +64,10 @@ python tools/setup_watch.py test
 ```
 
 Confere a assinatura das atualizações no próprio chip, toca um apito e grava 3 s do microfone num WAV.
-Se o microfone sair baixo ou estourado: `python tools/setup_watch.py volume --mic 20` (padrão 12, de 0 a 40 dB).
+Se o microfone sair baixo ou estourado: `python tools/setup_watch.py volume --mic 20` (padrão 18, de 0 a 40 dB).
 
-*Passou:* as três linhas ok e dá para entender sua voz no WAV.
+*Passou:* as três linhas ok e dá para entender sua voz no WAV. O programa tem mais: cores da tela, toque e botões,
+vibração, internet (diz se a rede troca os certificados) e memória.
 
 ## 4. Wi-Fi e gateway
 
@@ -107,4 +110,5 @@ Compilar não prova estes pontos. Se algo der errado, comece por aqui:
 | Intensidade da vibração | `vibrate` em `main.cpp` |
 | Hora certa depois de desligar | `clockFromRtc` em `main.cpp` |
 | Consumo de bateria | `CLOCK_TO_SLEEP_MS` em `app.h`, brilho em `main.cpp` |
-| Memória livre durante a conexão segura | `setup_watch.py info` (`memoria_livre`) |
+| Memória livre com a conexão segura e o Bluetooth juntos | `setup_watch.py info` (`memoria_minima`) |
+| iPhone lista o relógio e aceita o código | `ADV_PAIRING` em `firmware/src/ble.cpp` |

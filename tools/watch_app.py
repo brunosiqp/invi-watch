@@ -26,6 +26,7 @@ from tkinter import filedialog, messagebox, ttk
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
+import pc_wifi  # noqa: E402
 import setup_watch as sw  # noqa: E402
 import watch_flash as wf  # noqa: E402
 from watchgw.updates import parse_version  # noqa: E402
@@ -41,8 +42,8 @@ class DemoWatch:
 
     def __init__(self):
         self.values = {"ssid1": "iPhone", "ssid2": "", "ssid3": "", "host": "relogio.example.com", "port": "443",
-                       "path": "/watch", "token": "x", "volume": "80", "mic": "12"}
-        self.out, self.version = [], "0.1.0"
+                       "path": "/watch", "token": "x", "volume": "80", "mic": "18"}
+        self.out, self.version, self.bluetooth, self.presses = [], "0.1.0", "desligado", 0
 
     def write(self, data):
         cmd, _, rest = data.decode("ascii").strip().partition(" ")
@@ -52,7 +53,10 @@ class DemoWatch:
                          "versao_nova=nenhuma", "dispositivo=pulso-01", f"gateway={v['host']}:{v['port']}{v['path']}",
                          f"token={'sim' if v['token'] else 'nao'}", "certificado=publico", f"volume={v['volume']}",
                          f"microfone={v['mic']}", *(f"rede{i}={v[f'ssid{i}'].encode().hex()}" for i in (1, 2, 3)),
-                         "bateria=82", "carregando=sim", f"hora={int(time.time())}", "memoria_livre=182000"]
+                         "bateria=82", "carregando=sim", f"hora={int(time.time())}", "memoria_livre=182000",
+                         "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
+                         *(f"{name}={self.presses}" for name in ("toques", "botao_lateral", "botao_liga"))]
+            self.presses += 1
         elif cmd == "redes":
             self.out += [f"rede {p} {n.encode().hex()}" for n, p in (("iPhone", -48), ("Escritório", -61), ("Vizinho", -80))]
         elif cmd == "gravar":
@@ -62,7 +66,11 @@ class DemoWatch:
             pcm = b"".join(struct.pack("<h", int(9000 * math.sin(i / 6))) for i in range(48000))
             self.out += ["pcm " + base64.b64encode(pcm[i:i + 48]).decode() for i in range(0, len(pcm), 48)]
             self.out.append(f"gravado {len(pcm)}")
-        elif cmd not in ("assinatura", "tom", "atualizar", "hora", "aviso", "reiniciar", "apagar"):
+        elif cmd == "bluetooth":
+            self.bluetooth = "pareando" if rest == "parear" else "desligado"
+        elif cmd == "internet":
+            self.out.append("internet=ok 640 ms")
+        elif cmd not in ("assinatura", "tom", "atualizar", "hora", "aviso", "reiniciar", "apagar", "vibrar", "cores"):
             self.out.append("erro: comando ou valor invalido")
             return
         self.out.append("ok")
@@ -171,6 +179,56 @@ def gateway_url(state):
     return ("wss://" if "/" in address else "tls://") + address
 
 
+def slot_for(names, name, chosen):
+    """Onde gravar a rede: no lugar dela, se já existe; senão no primeiro livre; senão no escolhido."""
+    for wanted in (name, ""):
+        if wanted in names:
+            return names.index(wanted) + 1
+    return chosen
+
+
+def internet_verdict(answer):
+    """(passou, explicação) do que o relógio respondeu sobre a internet."""
+    if answer.startswith("ok"):
+        return True, "chega ao GitHub em " + answer[3:]
+    if answer.startswith("certificado"):
+        return False, "esta rede inspeciona o tráfego (comum em empresas), e o relógio recusa por segurança"
+    return False, {"sem wifi": "o relógio não está em nenhuma rede", "sem dns": "a rede não tem internet",
+                   }.get(answer, f"o GitHub não respondeu ({answer})")
+
+
+def check_all(console):
+    """Os testes que não precisam de ninguém olhando: [(nome, passou, detalhe)]."""
+    results = []
+
+    def step(name, job):
+        try:
+            results.append((name, *job()))
+        except sw.WatchError as exc:
+            results.append((name, False, str(exc)))
+    state = info(console)
+    battery, drift = int(state.get("bateria", -1)), abs(int(state.get("hora", 0)) - int(time.time()))
+    step("Bateria", lambda: (battery >= 0, f"{battery}%" if battery >= 0 else "sem leitura"))
+    step("Relógio", lambda: (drift <= 5, "hora certa" if drift <= 5 else f"{drift} s de diferença"))
+    step("Assinatura", lambda: (console.command("assinatura", timeout=20) is not None, "recusa atualização falsa"))
+
+    def networks():
+        found = console.networks()
+        return bool(found), f"{len(found)} redes por perto"
+    step("Wi-Fi", networks)
+
+    def internet():
+        end = time.monotonic() + 25      # a busca de redes acima derruba a conexão por alguns segundos
+        while any(saved_networks(state)) and not info(console).get("wifi", "").startswith("sim") and time.monotonic() < end:
+            time.sleep(1)
+        lines = console.command("internet", timeout=55)
+        return internet_verdict(next((x[9:] for x in lines if x.startswith("internet=")), ""))
+    step("Internet", internet)
+    lowest = int(info(console).get("memoria_minima", 0))   # depois da internet, que é o que mais gasta
+    step("Memória", lambda: (lowest > 20000, f"mínimo livre de {lowest // 1024} KB"))
+    return results
+
+
 def is_newer(new, current):
     a, b = parse_version(new), parse_version(current)
     return bool(a and b and a > b)
@@ -228,7 +286,7 @@ class App:
             job, done = self.jobs.get()
             try:
                 value, error = job(), None
-            except (sw.WatchError, wf.FlashError) as exc:
+            except (sw.WatchError, wf.FlashError, pc_wifi.WifiError) as exc:
                 value, error = None, str(exc)
             except SystemExit as exc:
                 value, error = None, str(exc.code)
@@ -330,6 +388,34 @@ class App:
             self.restart()
         self.do(f"Gravando {name}", job, lambda _: f"{name} gravada. O relógio reiniciou e vai conectar.")
 
+    def use_pc_network(self):
+        slots, chosen = saved_networks(self.state or {}), self.slot.current() + 1
+
+        def job():
+            name, password = pc_wifi.current()
+            if name not in dict(self.link.console.networks()):
+                raise sw.WatchError(f"o relógio não enxerga a rede {name}. Ele só usa Wi-Fi de 2,4 GHz.")
+            slot = slot_for(slots, name, chosen)
+            self.link.console.store(f"ssid{slot}", name)
+            self.link.console.store(f"pass{slot}", password)
+            self.restart()
+            for _ in range(25):
+                state = self.link.state() or {}
+                if state.get("wifi", "").startswith("sim"):
+                    return name, state["wifi"].split()[1]
+                time.sleep(1)
+            raise sw.WatchError(f"gravei a rede {name}, mas o relógio ainda não entrou nela")
+        self.do("Passando a rede deste computador para o relógio", job, lambda r: f"O relógio entrou em {r[0]}, com o endereço {r[1]}.")
+
+    def pair_iphone(self):
+        self.do("Abrindo o pareamento", lambda: self.link.console.command("bluetooth parear"),
+                lambda _: "Aberto por 2 minutos. No iPhone: Ajustes > Bluetooth > Invi Watch, e digite o código que aparecer no relógio.")
+
+    def forget_iphone(self):
+        if messagebox.askyesno("Esquecer iPhone", "Apagar o iPhone do relógio e desligar o Bluetooth?\n\n"
+                               "No iPhone, use também Esquecer Este Dispositivo."):
+            self.do("Esquecendo o iPhone", lambda: self.link.console.command("bluetooth esquecer"), lambda _: "iPhone esquecido.")
+
     def forget_network(self):
         slot = self.slot.current() + 1
         name = saved_networks(self.state or {})[slot - 1]
@@ -424,9 +510,34 @@ class App:
                                "firmware que veio de fábrica?", icon="warning", default="no"):
             self.flash("Voltando para a fábrica", lambda f: f.restore(self.backup), "O relógio voltou ao que era de fábrica.")
 
-    def test_signature(self):
-        self.do("Conferindo a assinatura no chip", lambda: self.link.console.command("assinatura", timeout=20),
-                lambda _: "O relógio confere assinaturas corretamente.")
+    def test_all(self):
+        def done(results):
+            self.report.configure(text="\n".join(f"{'✓' if ok else '✗'}  {name}: {detail}" for name, ok, detail in results))
+            bad = [name for name, ok, _ in results if not ok]
+            return "Tudo passou." if not bad else "Precisa de atenção: " + ", ".join(bad) + "."
+        self.report.configure(text="")
+        self.do("Testando bateria, hora, assinatura, Wi-Fi, internet e memória", lambda: check_all(self.link.console), done)
+
+    def test_colors(self):
+        self.do("Olhe para o relógio", lambda: self.link.console.command("cores", timeout=15),
+                lambda _: "Você deve ter visto vermelho, verde, azul, branco e preto, sem manchas nem linhas.")
+
+    def test_vibration(self):
+        self.do("Vibrando", lambda: self.link.console.command("vibrar"), lambda _: "Você deve ter sentido uma vibração longa.")
+
+    def test_presses(self):
+        parts = {"toques": "tela", "botao_lateral": "botão lateral", "botao_liga": "botão de ligar"}
+
+        def job():
+            before, missing = info(self.link.console), list(parts)
+            end = time.monotonic() + 15
+            while missing and time.monotonic() < end:
+                time.sleep(0.3)
+                now = info(self.link.console)
+                missing = [p for p in missing if now.get(p) == before.get(p)]
+            if missing:
+                raise sw.WatchError("não senti: " + ", ".join(parts[p] for p in missing))
+        self.do("Em 15 segundos: toque na tela e aperte os dois botões", job, lambda _: "Tela e os dois botões respondem.")
 
     def test_tone(self):
         self.do("Tocando", lambda: self.link.console.command("tom"), lambda _: "Você deve ter ouvido 1 segundo de apito.")
@@ -464,13 +575,15 @@ class App:
                     ", carregando" if s.get("carregando") == "sim" else ""),
                 "Wi-Fi": signal(s.get("wifi", "")),
                 "Gateway": {"sim": "conectado", "nao": "sem conexão", "recusado": "token recusado"}.get(s.get("conectado"), "—"),
-                "Token": {"sim": "gravado", "nao": "falta gravar"}.get(s.get("token"), "—")}
+                "Token": {"sim": "gravado", "nao": "falta gravar"}.get(s.get("token"), "—"),
+                "iPhone": {"pareando": "esperando o código", "aguardando": "pareado, fora de alcance", "desligado": "não pareado",
+                           "conectado": "conectado" + (", com avisos" if s.get("avisos_iphone") == "sim" else "")}.get(s.get("bluetooth"), "—")}
         for name, value in rows.items():
             self.values[name].configure(text=value)
         if s and not self.touched:
             self.touched = True
             self.volume.set(int(s.get("volume", 80)))
-            self.mic.set(int(s.get("microfone", 12)))
+            self.mic.set(int(s.get("microfone", 18)))
             self.url.set(self.url.get() or gateway_url(s))
         slot = self.slot.current()
         self.slot["values"] = [f"{i}: {name or 'livre'}" for i, name in enumerate(saved_networks(s), 1)]
@@ -567,7 +680,7 @@ class App:
         self.light.pack(side="left", anchor="n")
         self.title = self.label(head, "", INK, 11, wraplength=self.px(150))
         self.title.pack(side="left", padx=6)
-        for name in ("Versão", "Bateria", "Wi-Fi", "Gateway", "Token"):
+        for name in ("Versão", "Bateria", "Wi-Fi", "Gateway", "Token", "iPhone"):
             self.label(side, name, MUTED, 9).pack(fill="x")
             self.values[name] = self.label(side, "—", INK, 11, wraplength=self.px(180))
             self.values[name].pack(fill="x", pady=(0, 10))
@@ -607,21 +720,36 @@ class App:
         self.label(p, "Senha").grid(row=2, column=0, sticky="w")
         self.entry(p, self.password, 30, secret=True).grid(row=2, column=1, sticky="ew", padx=16, ipady=5)
         self.button(p, "Gravar rede", self.save_network, main=True).grid(row=2, column=2, sticky="ew", pady=3)
-        self.label(p, "Gateway", GREEN, 11).grid(row=3, column=0, sticky="w", pady=(22, 6))
+        self.button(p, "Usar a rede deste computador", self.use_pc_network).grid(row=3, column=1, sticky="w", padx=16, pady=(6, 0))
+        self.label(p, "Gateway", GREEN, 11).grid(row=4, column=0, sticky="w", pady=(22, 6))
         for row, (name, variable, action) in enumerate((
                 ("Endereço", self.url, None),
                 ("Certificado", self.cert, lambda: self.pick(self.cert, "Certificado do gateway", [("Certificado", "*.pem")])),
                 ("Tokens", self.tokens, lambda: self.pick(self.tokens, "Arquivo de tokens do gateway", [("JSON", "*.json")])),
-                ("Pessoa", self.person, None)), 4):
+                ("Pessoa", self.person, None)), 5):
             self.label(p, name).grid(row=row, column=0, sticky="w", pady=3)
             self.entry(p, variable, 30).grid(row=row, column=1, sticky="ew", padx=16, pady=3, ipady=4)
             if action:
                 self.button(p, "Escolher", action, need="always").grid(row=row, column=2, sticky="ew", pady=3)
-        self.label(p, "ou um token").grid(row=8, column=0, sticky="w", pady=3)
-        self.entry(p, self.token, 30, secret=True).grid(row=8, column=1, sticky="ew", padx=16, pady=3, ipady=4)
-        self.button(p, "Gravar gateway", self.save_gateway, main=True).grid(row=8, column=2, sticky="ew", pady=3)
+        self.label(p, "ou um token").grid(row=9, column=0, sticky="w", pady=3)
+        self.entry(p, self.token, 30, secret=True).grid(row=9, column=1, sticky="ew", padx=16, pady=3, ipady=4)
+        self.button(p, "Gravar gateway", self.save_gateway, main=True).grid(row=9, column=2, sticky="ew", pady=3)
         self.label(p, "Certificado só na rede local (tls://). Pela Cloudflare (wss://), deixe em branco.", MUTED, 9
-                   ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(4, 0))
+                   ).grid(row=10, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        p = self.tab("iPhone")
+        self.label(p, "Bluetooth", GREEN, 11).grid(row=0, column=0, sticky="w")
+        self.label(p, "Mostra no pulso os avisos do iPhone. A internet do relógio continua vindo do Wi-Fi ou do Acesso Pessoal.",
+                   INK, 11, wraplength=self.px(500)).grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 14))
+        self.label(p, "1.  Clique em Parear iPhone.\n2.  No iPhone, abra Ajustes > Bluetooth e toque em Invi Watch.\n"
+                   "3.  Digite no iPhone o código de 6 números que aparece no relógio.\n4.  Aceite receber as notificações.",
+                   INK, 11, wraplength=self.px(500)).grid(row=2, column=0, columnspan=3, sticky="w")
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(18, 8))
+        self.button(row, "Parear iPhone", self.pair_iphone, main=True).pack(side="left")
+        self.button(row, "Esquecer iPhone", self.forget_iphone).pack(side="left", padx=10)
+        self.label(p, "Fora destes 2 minutos ninguém encontra o relógio. O código muda a cada tentativa, e só um iPhone fica pareado.",
+                   MUTED, 9, wraplength=self.px(500)).grid(row=4, column=0, columnspan=3, sticky="w")
 
         p = self.tab("Atualização")
         self.label(p, "GitHub", GREEN, 11).grid(row=0, column=0, sticky="w")
@@ -646,12 +774,19 @@ class App:
 
         p = self.tab("Testes")
         for i, (name, text, action) in enumerate((
+                ("Automáticos", "Bateria, hora, assinatura, Wi-Fi, internet e memória. Leva até 1 minuto.", self.test_all),
+                ("Cores da tela", "Mostra vermelho, verde, azul, branco e preto.", self.test_colors),
+                ("Toque e botões", "Espera um toque na tela e um aperto em cada botão.", self.test_presses),
+                ("Vibração", "Uma vibração longa.", self.test_vibration),
                 ("Alto-falante", "Toca um apito de 1 segundo.", self.test_tone),
-                ("Microfone", "Grava 3 segundos no relógio e toca aqui no computador.", self.test_mic),
-                ("Assinatura", "Confere se o chip recusa uma atualização falsa.", self.test_signature))):
-            self.label(p, name, INK, 11).grid(row=i * 2, column=0, sticky="w", pady=(0 if not i else 18, 0))
+                ("Microfone", "Grava 3 segundos no relógio e toca aqui no computador.", self.test_mic))):
+            top = (0 if not i else 10, 0)
+            self.label(p, name, INK, 11).grid(row=i * 2, column=0, sticky="w", pady=top)
             self.label(p, text, MUTED, 9).grid(row=i * 2 + 1, column=0, columnspan=2, sticky="w")
-            self.button(p, "Testar", action).grid(row=i * 2, column=2, rowspan=2, sticky="e", pady=(0 if not i else 18, 0))
+            self.button(p, "Testar", action, main=not i).grid(row=i * 2, column=2, rowspan=2, sticky="e", pady=top)
+        self.report = self.label(p, "", INK, 10, height=6)
+        self.report.configure(anchor="nw")
+        self.report.grid(row=12, column=0, columnspan=3, sticky="w", pady=(14, 0))
         self.open_tab("Relógio")
         self.refresh()
         root.update_idletasks()           # o tamanho sai do conteúdo, em qualquer escala de tela

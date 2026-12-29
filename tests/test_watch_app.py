@@ -199,6 +199,41 @@ class WindowTest(unittest.TestCase):
         self.link.state = lambda: {}
         self.assertTrue(self.link.is_factory())
 
+    def test_the_automatic_tests_tell_what_failed(self):
+        self.assertIn("Tudo passou", self.act(self.app.test_all))
+        self.assertIn("Internet", self.app.report["text"])
+        write = self.link.demo.write
+
+        def broken(data):
+            write(data)
+            self.link.demo.out = [x.replace("internet=ok 640 ms", "internet=certificado trocado (-9984)").replace("bateria=82", "bateria=-1")
+                                  for x in self.link.demo.out]
+        self.link.demo.write = broken
+        self.assertIn("Bateria, Internet", self.act(self.app.test_all))
+        self.assertIn("inspeciona", self.app.report["text"])
+
+    def test_touch_and_buttons(self):
+        self.assertIn("respondem", self.act(self.app.test_presses))
+
+    def test_pairing_is_shown(self):
+        self.act(self.app.pair_iphone)
+        self.until(lambda: self.app.values["iPhone"]["text"] == "esperando o código")
+
+    def test_takes_the_network_of_this_computer_without_showing_the_password(self):
+        import watch_app
+        original = watch_app.pc_wifi.current
+        self.addCleanup(setattr, watch_app.pc_wifi, "current", original)
+        watch_app.pc_wifi.current = lambda: ("Escritório", "segredo")
+        shown = self.act(self.app.use_pc_network)
+        values = self.link.demo.values
+        self.assertEqual((values["ssid1"], values["ssid2"], values["pass2"]), ("iPhone", "Escritório", "segredo"))
+        self.assertIn("Escritório", shown)
+        self.assertNotIn("segredo", shown)
+        watch_app.pc_wifi.current = lambda: ("So 5 GHz", "segredo")
+        self.assertIn("2,4 GHz", self.act(self.app.use_pc_network))
+        self.assertEqual(watch_app.slot_for(["a", "b", "c"], "d", 2), 2)
+        self.assertEqual(watch_app.slot_for(["", "b", ""], "b", 3), 2)
+
     def test_buttons_follow_what_is_possible(self):
         state = self.buttons()
         self.assertEqual((state["Mostrar"], state["Atualizar pelo cabo"], state["Voltar para a fábrica"]),
@@ -211,6 +246,26 @@ class WindowTest(unittest.TestCase):
         self.app.refresh()
         state = self.buttons()
         self.assertEqual((state["Instalar pela primeira vez"], state["Mostrar"]), ("normal", "disabled"))
+
+
+class PcWifiTest(unittest.TestCase):
+    PROFILE = """<?xml version="1.0"?><WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>x</name>
+      <MSM><security><authEncryption><authentication>{auth}</authentication><encryption>AES</encryption></authEncryption>
+      {key}</security></MSM></WLANProfile>"""
+
+    def profile(self, auth, protected=None, key="a&amp;b"):
+        shared = "" if protected is None else ("<sharedKey><keyType>passPhrase</keyType>"
+                                               f"<protected>{protected}</protected><keyMaterial>{key}</keyMaterial></sharedKey>")
+        import pc_wifi
+        return pc_wifi.read_profile(self.PROFILE.format(auth=auth, key=shared))
+
+    def test_reads_only_what_the_watch_can_use(self):
+        import pc_wifi
+        self.assertEqual(self.profile("WPA2PSK", "false"), "a&b")
+        self.assertEqual(self.profile("open"), "")
+        for auth, protected, message in (("WPA2", None, "usuário"), ("WPA2PSK", "true", "não liberou"), ("WPA2PSK", None, "não liberou")):
+            with self.assertRaisesRegex(pc_wifi.WifiError, message):
+                self.profile(auth, protected)
 
 
 if __name__ == "__main__":

@@ -17,9 +17,10 @@ struct Settings {
   String token;
   String device = "pulso-01";
   uint8_t volume = 80;   // 0-100
-  uint8_t micGain = 12;  // dB added to the microphone; to be tuned on the bench
+  uint8_t micGain = 18;  // dB added to the microphone: a voice near the wrist peaks around 80%
 
-  bool complete() const { return ssid[0].length() && host.length() && token.length(); }
+  bool hasWifi() const { return ssid[0].length() || ssid[1].length() || ssid[2].length(); }
+  bool hasGateway() const { return host.length() && token.length(); }
 };
 
 extern Settings settings;

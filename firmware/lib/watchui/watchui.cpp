@@ -243,6 +243,13 @@ void build(Screen s) {
       button(32, "Depois", &ui_font_body, false);
       button(212, "Instalar", &ui_font_body, true);
       break;
+    case Screen::Pairing:
+      title = label(&ui_font_title, GREEN, 56, "BLUETOOTH");
+      big = label(&ui_font_clock, PALE, 146, "", 400);
+      lv_obj_set_style_text_line_space(big, 18, 0);
+      body = label(&ui_font_body, PALE, 170, "", 346);
+      hint = label(&ui_font_mono, GREEN, 366, "");
+      break;
     case Screen::Updating:
       title = label(&ui_font_title, GREEN, 130, "ATUALIZANDO");
       hint = label(&ui_font_mono, GREEN, 206, "");
@@ -341,12 +348,14 @@ void uiUpdate(const watch::View& view, const watch::Snapshot& snap, const watch:
       setText(body, watch::inPortuguese(snap.text));
       break;
     case Screen::Connecting:
-      setText(body, snap.wifi ? "Wi-Fi ok. Falando com o gateway…" : "Procurando o Wi-Fi do iPhone…");
+      setText(body, snap.wifi ? "Wi-Fi ok. Falando com o gateway…" : "Procurando o Wi-Fi…");
       break;
     case Screen::Offline:
-      setText(body, snap.denied ? "O gateway recusou este relógio. Grave um token novo pelo cabo."
+      setText(foot, snap.gateway ? "toque: tentar já" : "");
+      setText(body, !snap.gateway ? "Falta gravar o endereço do Invi. Conecte o cabo e abra o programa no computador."
+                    : snap.denied ? "O gateway recusou este relógio. Grave um token novo pelo cabo."
                     : snap.wifi ? "O Wi-Fi está ok, mas o gateway não respondeu."
-                                : "No iPhone, abra Ajustes > Acesso Pessoal e deixe essa tela aberta.");
+                                : "Nenhuma rede conhecida por perto. Se for o iPhone, abra Ajustes > Acesso Pessoal.");
       break;
     case Screen::Charging:
     case Screen::LowBattery:
@@ -356,6 +365,18 @@ void uiUpdate(const watch::View& view, const watch::Snapshot& snap, const watch:
       snprintf(t, sizeof t, "v%s  (agora v%s)", snap.offerVersion, fw);
       setText(hint, t);
       setText(body, snap.offerNotes);
+      break;
+    case Screen::Pairing:
+      if (snap.passkey) {
+        snprintf(t, sizeof t, "%03u\n%03u", (unsigned)(snap.passkey / 1000 % 1000), (unsigned)(snap.passkey % 1000));
+        setText(big, t);
+        setText(body, "");
+        setText(hint, "digite no iPhone");
+      } else {
+        setText(big, "");
+        setText(body, "No iPhone, abra Ajustes > Bluetooth e toque em Invi Watch.");
+        setText(hint, "esperando o iPhone");
+      }
       break;
     case Screen::Updating:
       if (snap.updateTotal && snap.updateDone >= snap.updateTotal) setText(hint, "conferindo a assinatura");

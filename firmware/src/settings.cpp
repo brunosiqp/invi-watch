@@ -4,6 +4,7 @@
 #include <WiFi.h>
 
 #include "audio.h"
+#include "ble.h"
 #include "device.h"
 #include "net.h"
 
@@ -24,7 +25,7 @@ void settingsLoad() {
   settings.token = p.getString("token", "");
   settings.device = p.getString("device", "pulso-01");
   settings.volume = min<int>(p.getUChar("volume", 80), 100);
-  settings.micGain = min<int>(p.getUChar("mic", 12), 40);
+  settings.micGain = min<int>(p.getUChar("mic", 18), 40);
   p.end();
 }
 
@@ -82,7 +83,11 @@ static void info() {
   }
   const watch::Power& power = devicePower();
   Serial.printf("bateria=%d\ncarregando=%s\nhora=%lld\n", power.percent, power.charging ? "sim" : "nao", (long long)time(nullptr));
-  Serial.printf("memoria_livre=%u\npsram_livre=%u\n", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
+  const Presses& n = devicePresses();
+  Serial.printf("toques=%u\nbotao_lateral=%u\nbotao_liga=%u\n", (unsigned)n.touch, (unsigned)n.side, (unsigned)n.power);
+  Serial.printf("bluetooth=%s\navisos_iphone=%s\n", bleStatus(), bleNotifications() ? "sim" : "nao");
+  Serial.printf("memoria_livre=%u\nmemoria_minima=%u\npsram_livre=%u\n", (unsigned)ESP.getFreeHeap(),
+                (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getFreePsram());
 }
 
 static void run(const String& line) {
@@ -120,6 +125,11 @@ static void run(const String& line) {
   else if (cmd == "microfone") ok = audioTestMic(Serial);
   else if (cmd == "assinatura") ok = netTestSignature();
   else if (cmd == "atualizar") netCheckUpdateNow();
+  else if (cmd == "internet") netTestInternet(Serial);
+  else if (cmd == "vibrar") deviceVibrate();
+  else if (cmd == "cores") deviceShowColors();
+  else if (cmd == "bluetooth" && rest == "estado") bleReport(Serial);
+  else if (cmd == "bluetooth") ok = rest == "parear" ? blePair() : rest == "esquecer" && bleForget();
   else if (cmd == "hora") ok = deviceSetClock((time_t)atoll(rest.c_str()));
   else if (cmd == "aviso") {
     String text;

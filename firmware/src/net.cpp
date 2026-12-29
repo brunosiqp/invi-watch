@@ -1,6 +1,8 @@
 #include "net.h"
 
 #include <HTTPClient.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <esp_ota_ops.h>
@@ -32,7 +34,8 @@ extern "C" bool verifyRollbackLater() { return true; }
 static SemaphoreHandle_t mutex;
 static QueueHandle_t commands;
 static Snapshot snap;
-static volatile bool pauseWanted, paused, checkWanted;
+static volatile bool pauseWanted, paused, checkWanted, probeWanted;
+static char probeResult[48];
 
 struct Lock {
   Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
@@ -114,10 +117,10 @@ class WatchIo : public Io, public WsDecoder::Sink {
 };
 
 static WatchIo io;
-static uint8_t parserStorage[8200];  // the gateway sends frames of at most 8192 bytes
-static Session session(io, parserStorage, sizeof parserStorage);
+static Session session(io, nullptr, 0);   // netBegin() gives it the buffer
 static WsDecoder decoder;
-static uint8_t rx[4096];
+constexpr size_t FRAME = 8200, CHUNK = 4096;  // the gateway sends frames of at most 8192 bytes
+static uint8_t* rx;
 
 void WatchIo::wsData(const uint8_t* data, size_t len) { session.onBytes(data, len); }
 
@@ -225,7 +228,7 @@ static void serveGateway() {
   bool alive = true;
   int waiting = io.client->available();
   while (alive && waiting > 0) {
-    int got = io.client->read(rx, min<int>(waiting, sizeof rx));
+    int got = io.client->read(rx, min<int>(waiting, CHUNK));
     if (got <= 0) break;
     if (io.websocket) alive = decoder.feed(rx, (size_t)got, io);
     else session.onBytes(rx, (size_t)got);
@@ -289,6 +292,23 @@ static bool checkGitHub() {
   return true;
 }
 
+// Can this network be used? Some companies answer for GitHub with a certificate of their own.
+static void probe() {
+  IPAddress ip;
+  uint32_t start = millis();
+  if (!WiFi.hostByName("github.com", ip)) { strcpy(probeResult, "sem dns"); return; }
+  NetworkClientSecure client;
+  secure(client, false);
+  if (client.connect("github.com", 443)) {
+    snprintf(probeResult, sizeof probeResult, "ok %u ms", (unsigned)(millis() - start));
+    return;
+  }
+  char text[80];
+  int error = client.lastError(text, sizeof text);
+  bool untrusted = error == -0x2700 || error == -0x3000;  // certificate verification failed, or refused by the bundle
+  snprintf(probeResult, sizeof probeResult, untrusted ? "certificado trocado (%d)" : "sem conexao (%d)", error);
+}
+
 static const char* download(Updater& updater) {
   NetworkClientSecure client;
   HTTPClient http;
@@ -306,7 +326,7 @@ static const char* download(Updater& updater) {
       delay(5);
       continue;
     }
-    int got = stream->read(rx, min<size_t>(min<size_t>(waiting, sizeof rx), latest.size - updater.received()));
+    int got = stream->read(rx, min<size_t>(min<size_t>(waiting, CHUNK), latest.size - updater.received()));
     if (got <= 0) continue;
     last = millis();
     error = updater.write(rx, (size_t)got);
@@ -417,7 +437,7 @@ static void task(void*) {
       if (hadWifi) { hadWifi = false; disconnect(); scanWait = 3000; nextScan = millis(); }
       session.tick();
       publish();
-      if (settings.ssid[0].length() && passed(nextScan) && !joinWifi()) {
+      if (settings.hasWifi() && passed(nextScan) && !joinWifi()) {
         // The iPhone stops announcing its hotspot when nobody uses it: keep looking, ever less often.
         nextScan = millis() + scanWait;
         scanWait = min<uint32_t>(scanWait * 2, 60000);
@@ -425,6 +445,7 @@ static void task(void*) {
       delay(20);
       continue;
     }
+    if (probeWanted) { disconnect(); probe(); nextTry = millis(); probeWanted = false; }
     if (!hadWifi) {
       hadWifi = true;
       backoff = 2000;
@@ -441,7 +462,7 @@ static void task(void*) {
     if (io.client) serveGateway();
     else {
       session.tick();
-      if (settings.complete() && passed(nextTry)) connectGateway();
+      if (settings.hasGateway() && passed(nextTry)) connectGateway();
     }
     if (session.online()) healthy();
     publish();
@@ -450,10 +471,20 @@ static void task(void*) {
   }
 }
 
+// Encryption asks for some 45 KB per connection. Bluetooth leaves little more than that of internal memory,
+// and there are megabytes of PSRAM.
+static void* psramCalloc(size_t count, size_t size) {
+  return heap_caps_calloc_prefer(count, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
 void netBegin() {
+  mbedtls_platform_set_calloc_free(psramCalloc, heap_caps_free);
+  rx = (uint8_t*)psramCalloc(1, CHUNK);
+  session.useStorage((uint8_t*)psramCalloc(1, FRAME), FRAME);
   mutex = xSemaphoreCreateMutex();
   commands = xQueueCreate(8, sizeof(Cmd));
-  snap.configured = settings.complete();
+  snap.configured = settings.hasWifi();
+  snap.gateway = settings.hasGateway();
   xTaskCreatePinnedToCore(task, "net", 12288, nullptr, 3, nullptr, 0);
 }
 
@@ -485,6 +516,16 @@ void netPrintStatus(Print& out) {
 }
 
 void netShowNotice(uint8_t severity, const char* text, size_t len) { io.showNotice(severity, text, len); }
+
+void netTestInternet(Print& out) {
+  strcpy(probeResult, "sem wifi");
+  if (WiFi.status() == WL_CONNECTED) {
+    strcpy(probeResult, "sem resposta");
+    probeWanted = true;
+    for (uint32_t start = millis(); probeWanted && millis() - start < 45000;) delay(20);
+  }
+  out.printf("internet=%s\n", probeResult);
+}
 
 void netCheckUpdateNow() {
   later = false;

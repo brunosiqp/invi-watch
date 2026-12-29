@@ -14,4 +14,5 @@ void netPrintStatus(Print& out);
 // Shows a message as a notice from the gateway would be shown (USB console).
 void netShowNotice(uint8_t severity, const char* text, size_t len);
 void netCheckUpdateNow();
+void netTestInternet(Print& out);           // name, connection and certificate of GitHub, as an update needs
 bool netTestSignature();                    // the device's own ECDSA against a published test vector

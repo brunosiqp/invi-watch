@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
   uiBegin();
 
   Snapshot s;
-  s.configured = s.wifi = s.online = true;
+  s.configured = s.gateway = s.wifi = s.online = true;
   Power p;
   p.percent = 82;
   UiClock clock = {true, 21, 47, 38, 29, 11, 2};
@@ -92,6 +92,11 @@ int main(int argc, char** argv) {
   shot("18-configurar", Screen::Setup);
   clock.valid = false; s.online = false;
   shot("19-sem-hora", Screen::Clock);
+  shot("21-parear", Screen::Pairing);
+  s.passkey = 804216;
+  shot("22-codigo", Screen::Pairing);
+  s.gateway = false;
+  shot("23-sem-gateway", Screen::Offline);
   shot("20-apagada", Screen::Sleep);
   for (uint16_t px : frame) if (px) { printf("the sleep screen is not black\n"); return 1; }
   printf("rendered\n");

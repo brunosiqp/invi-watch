@@ -1,7 +1,10 @@
 # O relógio com um iPhone 16e
 
-O relógio não pareia com o iPhone como um Apple Watch: ele usa o iPhone como **rede**. Conecta no
-Acesso Pessoal (hotspot) e fala com o gateway pela internet. Não precisa de aplicativo.
+O relógio usa o iPhone de dois jeitos, e nenhum precisa de aplicativo:
+
+- **Wi-Fi (Acesso Pessoal):** a internet do relógio, para falar com o gateway e se atualizar.
+- **Bluetooth:** os avisos do iPhone no pulso. Não leva internet: o relógio só tem Bluetooth de baixo consumo,
+  e o iPhone não compartilha a rede por ele.
 
 ```
 relógio ──Wi-Fi 2,4 GHz──> iPhone (Acesso Pessoal) ──4G/5G──> Cloudflare ──> gateway ──> Invi
@@ -17,6 +20,25 @@ relógio ──Wi-Fi 2,4 GHz──> iPhone (Acesso Pessoal) ──4G/5G──> C
    vem do próprio relógio, então acentos e o apóstrofo de "iPhone de D’Ávila" não dão problema.
 
 O relógio guarda até 3 redes (iPhone, casa, escritório) e entra na mais forte que encontrar.
+
+## Parear o Bluetooth
+
+1. Relógio no USB, `python tools/watch_app.py`, aba **iPhone**, *Parear iPhone*.
+2. No iPhone: **Ajustes > Bluetooth** e toque em **Invi Watch**.
+3. Em até 30 segundos, digite no iPhone o código de 6 números que aparece no relógio, e aceite receber as notificações.
+
+Quem consegue conectar:
+
+- Fora dos 2 minutos de pareamento, abertos só pelo cabo, o relógio não aparece para ninguém. Antes do primeiro
+  pareamento o Bluetooth fica desligado.
+- O código é sorteado a cada tentativa. Três erros fecham o pareamento.
+- Depois de pareado, ele se anuncia sem nome, só para o iPhone dele reencontrar, e derruba quem não prova ser esse
+  iPhone. Só um fica pareado: um novo substitui o anterior.
+
+Se o Invi Watch não aparecer na lista, espere 30 segundos com a tela aberta: ele alterna dois formatos de anúncio.
+Para trocar de iPhone, use *Esquecer iPhone* no programa e *Esquecer Este Dispositivo* no iPhone.
+
+Os textos dos avisos vão do iPhone para a tela do relógio e não passam pelo gateway nem ficam gravados.
 
 ## No dia a dia
 
@@ -35,4 +57,4 @@ também aceita TLS direto com o certificado do gateway fixado ([INSTALL.md](INST
 
 ## Ainda a medir no aparelho
 
-Alcance do hotspot, tempo de reconexão quando o iPhone dorme e o gasto de bateria dos dois.
+Pareamento no iOS atual, alcance do hotspot, tempo de reconexão quando o iPhone dorme e o gasto de bateria dos dois.

@@ -49,6 +49,7 @@ class Session {
  public:
   Session(Io& io, uint8_t* parserStorage, size_t parserCap)
       : io_(io), parser_(parserStorage, parserCap), updater_(io) {}
+  void useStorage(uint8_t* storage, size_t capacity) { parser_.use(storage, capacity); }  // before connecting
 
   State state() const { return state_; }
 

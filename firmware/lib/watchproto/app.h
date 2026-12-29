@@ -13,14 +13,15 @@ namespace watch {
 
 enum class Screen : uint8_t {
   Boot, Setup, Clock, Calm, Listening, Thinking, Speaking, Answer,
-  Connecting, Offline, Charging, LowBattery, UpdateOffer, Updating, Sleep
+  Connecting, Offline, Charging, LowBattery, UpdateOffer, Updating, Pairing, Sleep
 };
 
 enum class Cmd : uint8_t { None, Talk, Dismiss, ThumbUp, ThumbDown, Install, Later, Retry };
 
 // Everything the screen needs to know, written by the network task.
 struct Snapshot {
-  bool configured = false;   // Wi-Fi, gateway and token were provisioned
+  bool configured = false;   // at least one Wi-Fi network was provisioned
+  bool gateway = false;      // and so were the gateway and its token
   bool wifi = false;
   bool online = false;       // the gateway accepted us
   bool denied = false;
@@ -36,6 +37,8 @@ struct Snapshot {
   char offerVersion[VERSION_MAX] = {0};
   char offerNotes[NOTES_MAX] = {0};
   uint32_t updateDone = 0, updateTotal = 0;
+  bool pairing = false;      // waiting for the iPhone (Bluetooth)
+  uint32_t passkey = 0;      // six digits to type on it, once it asked
 };
 
 struct Power {
@@ -90,6 +93,8 @@ class App {
     if (s.session == State::Waiting) { hold(s.speaking ? Screen::Speaking : Screen::Thinking, now); return view(); }
     if (s.session == State::Showing) { hold(s.speaking ? Screen::Speaking : Screen::Answer, now); return view(); }
     if (busy(screen_)) go(Screen::Calm, now);  // the answer's time ran out
+    if (s.pairing) { hold(Screen::Pairing, now); return view(); }
+    if (screen_ == Screen::Pairing) go(Screen::Clock, now);
 
     if (screen_ == Screen::Boot) {
       if (now - bootAt_ < BOOT_MS) return view();
@@ -136,7 +141,7 @@ class App {
         pending_ = x < SCREEN_W / 2 ? Cmd::Later : Cmd::Install;
         if (pending_ == Cmd::Later) go(Screen::Clock, now);
         return;
-      case Screen::Thinking: case Screen::Updating: case Screen::Boot: return;
+      case Screen::Thinking: case Screen::Updating: case Screen::Boot: case Screen::Pairing: return;
       default: break;
     }
     if (tapPending_ && now - tapAt_ < DOUBLE_TAP_MS) { tapPending_ = false; openInvi(now, s); return; }
@@ -153,7 +158,8 @@ class App {
   void button(uint32_t now, const Snapshot& s) {
     lastAct_ = now;
     tapPending_ = false;
-    if (screen_ == Screen::Updating || screen_ == Screen::UpdateOffer || screen_ == Screen::Thinking || screen_ == Screen::Boot) return;
+    if (screen_ == Screen::Updating || screen_ == Screen::UpdateOffer || screen_ == Screen::Thinking ||
+        screen_ == Screen::Boot || screen_ == Screen::Pairing) return;
     talk(now, s);
   }
 
@@ -187,6 +193,11 @@ class App {
   void openInvi(uint32_t now, const Snapshot& s) {
     if (!s.configured) { go(Screen::Setup, now); return; }
     if (s.online) { go(Screen::Calm, now); return; }
+    retry(now, s);
+  }
+
+  void retry(uint32_t now, const Snapshot& s) {
+    if (!s.gateway) { go(Screen::Offline, now); return; }  // nobody to call: say so at once
     pending_ = Cmd::Retry;
     go(Screen::Connecting, now);
   }
@@ -198,7 +209,7 @@ class App {
 
   void single(uint32_t now, const Snapshot& s) {
     if (screen_ == Screen::Calm) talk(now, s);
-    else if (screen_ == Screen::Offline) { pending_ = Cmd::Retry; go(Screen::Connecting, now); }
+    else if (screen_ == Screen::Offline) retry(now, s);
     else if (screen_ != Screen::Setup && idle(screen_)) go(Screen::Clock, now);
     else if (screen_ == Screen::Sleep) go(Screen::Clock, now);
   }
