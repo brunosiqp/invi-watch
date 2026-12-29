@@ -103,6 +103,28 @@ class SetupWatchTest(unittest.TestCase):
             self.assertFalse(sw.bench(sw.Console(FakeWatch(pcm=bytes(3200))), out, lambda _: "s"))
             self.assertFalse(sw.bench(sw.Console(FakeWatch(pcm=loud)), out, lambda _: "n"))
 
+    def test_opening_the_port_does_not_restart_the_watch(self):
+        from types import ModuleType
+        from unittest import mock
+        opened = []
+
+        class Serial:
+            def __init__(self, port, *_, **__):
+                self.port, self.dtr, self.rts = port, True, True
+                if port:
+                    self.open()
+
+            def open(self):
+                opened.append((self.port, self.dtr, self.rts))
+
+            def reset_input_buffer(self):
+                pass
+        serial, tools = ModuleType("serial"), ModuleType("serial.tools")
+        serial.Serial, serial.tools, tools.list_ports = Serial, tools, None
+        with mock.patch.dict(sys.modules, {"serial": serial, "serial.tools": tools}):
+            sw.open_port("COM9")
+        self.assertEqual(opened, [("COM9", False, False)])
+
     def test_reads_in_blocks_and_never_tears_a_line(self):
         class Port:
             blocks, sizes = [b"um\ndo", b"", b"is\ntr\xc3", b"\xaas\n"], []

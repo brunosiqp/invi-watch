@@ -104,7 +104,9 @@ def open_port(name=None):
             sys.exit("Relógio não encontrado no USB (o cabo é de dados?)." if not found else
                      f"Mais de um aparelho: escolha com --port ({', '.join(found)})")
         name = found[0]
-    port = serial.Serial(name, 115200, timeout=0.5)
+    port = serial.Serial(None, 115200, timeout=0.5)
+    port.port, port.dtr, port.rts = name, False, False   # estes sinais reiniciam o ESP32-S3 pelo USB
+    port.open()
     port.reset_input_buffer()
     return LinePort(port)
 
