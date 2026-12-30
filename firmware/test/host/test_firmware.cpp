@@ -746,8 +746,9 @@ static void testIphoneNotifications() {
   CHECK(parseAncsEvent(added, 8, e) && e.worthIt && !e.call && e.uid == 0x12345678);
   CHECK(!parseAncsEvent(added, 7, e));
   uint8_t other[8]; memcpy(other, added, 8);
-  other[1] = 1; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);          // silenced
-  other[1] = 4; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);          // already there when we connected
+  other[1] = 1; parseAncsEvent(other, 8, e); CHECK(!e.worthIt && e.quiet);          // silenced
+  other[1] = 5; parseAncsEvent(other, 8, e); CHECK(!e.worthIt && !e.quiet);
+  other[1] = 4; parseAncsEvent(other, 8, e); CHECK(!e.worthIt && !e.quiet);          // already there when we connected
   other[1] = 0; other[0] = 2; parseAncsEvent(other, 8, e); CHECK(!e.worthIt);   // removed
   other[0] = 0; other[2] = 1; parseAncsEvent(other, 8, e); CHECK(e.worthIt && e.call);
 
@@ -769,6 +770,8 @@ static void testIphoneNotifications() {
     CHECK(got == AncsReply::Done);
     char text[256];
     reply.text(text, sizeof text);
+    char ti[65], me[201]; reply.parts(ti, sizeof ti, me, sizeof me);
+    CHECK(std::string(ti) == "Ana" && std::string(me).substr(0, 3) == "J\xC3\xA1");
     CHECK(std::string(text) == "Ana: J\xC3\xA1 chego em \"5\" min...");
     for (size_t cap = 1; cap < 40; ++cap) {                               // small screens never get half a letter
       char small[40]; memset(small, 'x', sizeof small);
@@ -830,6 +833,32 @@ static void testJournal() {
   CHECK(all(0).size() == v.size() - 1);
 }
 
+static void testPhoneHealth() {
+  PhoneHealth p;
+  auto is = [&](const char* text, int steps, int meters, int kcal, int workout) {
+    return parsePhoneHealth("Invi Saude", text, p) && p.steps == steps && p.meters == meters && p.kcal == kcal && p.workout == workout;
+  };
+  CHECK(is("passos 6482 km 4,6 kcal 310 treino 35", 6482, 4600, 310, 35));
+  CHECK(is("Passos: 6.482 / km 4.567 km / kcal 1.310,5 kcal / treino 35 min", 6482, 4567, 1311, 35));   // written another way
+  CHECK(is("passos 812,333333", 812, -1, -1, -1) && is("passos 6482,731", 6483, -1, -1, -1) && is("passos 12,345", 12345, -1, -1, -1));
+  CHECK(is("passos km kcal 200 treino", -1, -1, 200, -1));                 // Health had nothing to say about the others
+  CHECK(is("passos 0 treino 0", 0, -1, -1, 0) && is("", -1, -1, -1, -1) && is("passos 99999999999999999999 km 999", -1, -1, -1, -1));
+  CHECK(is("meus passos 10 kmh 3 xkcal 5", 10, -1, -1, -1));
+  CHECK(parsePhoneHealth("INVI SA\xC3\x9A" "DE", "passos 5", p) && parsePhoneHealth("Invi Sa\xC3\xBA" "de", "passos 5", p) && p.steps == 5);
+  for (const char* other : {"", "Invi", "Invi Sa", "Invi Sa\xC3", "Ana", "Invi Saudex", "Invi Saud"}) CHECK(!parsePhoneHealth(other, "passos 5", p));
+
+  Health h;
+  parsePhoneHealth("Invi Saude", "passos 6000 km 4 kcal 300 treino 35", p);
+  h.hear(p, 1); CHECK(!h.fromPhone() && h.record().steps == 0);            // no date yet
+  h.tick(20000); h.count(100); h.hear(p, 77);
+  CHECK(h.record().steps == 6000 && h.fromPhone() && h.phone().at == 77 && fabs(h.meters() - 4000) < 1 && fabs(h.kcal() - 300) < 1);
+  h.count(1100); CHECK(h.record().steps == 7000 && fabs(h.meters() - 4703.8f) < 1 && fabs(h.kcal() - 336) < 1);   // the watch goes on
+  parsePhoneHealth("Invi Saude", "treino 50", p); h.hear(p, 78);
+  CHECK(h.record().steps == 7000 && h.phone().workout == 50 && fabs(h.meters() - 7000 * .7038f) < 1);   // the rest is ours again
+  Health k; k.restore(h.record()); k.restore(h.phone()); CHECK(k.fromPhone() && k.phone().workout == 50);
+  h.tick(20001); CHECK(!h.fromPhone() && h.record().before[0] == 7000 && h.record().steps == 0 && h.meters() == 0);
+}
+
 int main() {
   testPairingScreen();
   testWifiWithoutGateway();
@@ -840,6 +869,7 @@ int main() {
   testAnimationFile();
   testHealth();
   testJournal();
+  testPhoneHealth();
   testIphoneNotifications();
   testMicFilter();
   testNavigation();

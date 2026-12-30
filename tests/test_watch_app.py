@@ -232,6 +232,11 @@ class WindowTest(unittest.TestCase):
         self.assertIn("Peso: use", self.act(self.app.save_health))
         self.assertEqual(self.link.demo.values["altura"], "182")             # all or nothing
         self.assertEqual(watch_app.health_text({}), "—")                     # an older firmware
+        self.assertNotIn("app Saúde", self.app.steps["text"])
+        text = watch_app.health_text({"passos": "7000", "metros": "4900", "kcal": "320", "semana": "1,2", "sensor_movimento": "sim",
+                                      "saude_iphone": str(int(time.time())), "treino": "35"})
+        self.assertIn("320 kcal, 35 min de treino", text)
+        self.assertIn("Vindos do app Saúde às " + time.strftime("%H:"), text)
 
     def test_diary_is_read_and_drawn(self):
         self.until(lambda: self.app.diary.entries)

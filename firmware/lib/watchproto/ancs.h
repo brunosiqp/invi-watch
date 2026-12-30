@@ -11,12 +11,15 @@ struct AncsEvent {
   uint32_t uid;
   bool call;       // somebody is calling
   bool worthIt;    // new, not silenced, and not something that was already on the iPhone when we connected
+  bool quiet;      // new but silenced: nobody should see it, though it may bring the numbers of the Health app
 };
 
 inline bool parseAncsEvent(const uint8_t* d, size_t n, AncsEvent& e) {
   if (n < 8) return false;
   const uint8_t SILENT = 1, PRE_EXISTING = 4;
-  e.worthIt = d[0] == 0 && !(d[1] & (SILENT | PRE_EXISTING));
+  bool fresh = d[0] == 0 && !(d[1] & PRE_EXISTING);
+  e.worthIt = fresh && !(d[1] & SILENT);
+  e.quiet = fresh && d[1] & SILENT;
   e.call = d[2] == 1;
   e.uid = (uint32_t)d[4] | (uint32_t)d[5] << 8 | (uint32_t)d[6] << 16 | (uint32_t)d[7] << 24;
   return true;
@@ -91,6 +94,12 @@ class AncsReply {
       at += len;
     }
     return Done;
+  }
+
+  // Title and text apart. Call after Done.
+  void parts(char* title, size_t titleCap, char* message, size_t messageCap) const {
+    plainText(buf_ + start_[0], len_[0], title, titleCap);
+    plainText(buf_ + start_[1], len_[1], message, messageCap);
   }
 
   // "Ana: chego em 5 minutos". Call after Done. 0 = nothing that can be drawn.

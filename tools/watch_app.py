@@ -250,8 +250,13 @@ def health_text(state):
         return "—"
     def number(n):
         return f"{int(n):,}".replace(",", ".")
+    heard = int(state.get("saude_iphone", 0))
+    workout = int(state.get("treino", -1))
     km = f"{int(state['metros']) / 1000:.2f}".replace(".", ",")
-    lines = [f"Hoje: {number(state['passos'])} passos, cerca de {km} km e {state['kcal']} kcal"]
+    lines = [f"Hoje: {number(state['passos'])} passos, cerca de {km} km e {state['kcal']} kcal"
+             + (f", {workout} min de treino" if workout > 0 else "")]
+    if heard:
+        lines.append(f"Vindos do app Saúde às {time.strftime('%H:%M', time.localtime(heard))}. O relógio soma a partir daí.")
     days, today = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom"), time.localtime().tm_wday
     week = state.get("semana", "").split(",")[:-1]
     lines.append("   ".join(f"{days[(today - len(week) + i) % 7]} {number(n)}" for i, n in enumerate(week)))
@@ -919,8 +924,8 @@ class App:
                        activebackground=PANEL, activeforeground=INK, font=("Segoe UI", 10), bd=0, highlightthickness=0
                        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 14))
         self.button(p, "Gravar", self.save_health, main=True).grid(row=6, column=0, sticky="w")
-        self.label(p, "Distância e calorias são estimativas a partir dos passos, da altura e do peso.\n"
-                   "O relógio não tem sensor de batimentos nem de oxigênio.", MUTED, 9
+        self.label(p, "Sem o iPhone, distância e calorias são estimativas a partir dos passos, da altura e do peso.\n"
+                   "Para vir do app Saúde: docs/SAUDE-IPHONE.md. O relógio não tem sensor de batimentos nem de oxigênio.", MUTED, 9
                    ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(16, 0))
 
         p = self.tab("Bateria")

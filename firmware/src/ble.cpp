@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <ancs.h>
 #include <esp32-hal-bt.h>
+#include <health.h>
 #include <host/ble_hs.h>
 #include <host/util/util.h>
 #include <nimble/nimble_port.h>
@@ -10,6 +11,7 @@
 #include <services/gap/ble_svc_gap.h>
 #include <services/gatt/ble_svc_gatt.h>
 
+#include "health_sync.h"
 #include "net.h"
 
 using namespace watch;
@@ -84,7 +86,7 @@ static const ble_uuid128_t DATA = BLE_UUID128_INIT(0xFB, 0x7B, 0x7C, 0xCE, 0x6A,
 
 static uint16_t first, last, source, control, data, sourceSwitch, dataSwitch;
 static AncsReply reply;
-static struct { uint32_t uid; bool call; } waiting[8];
+static struct { uint32_t uid; bool call, quiet; } waiting[8];
 static uint8_t waitingCount;
 static bool asking;
 static uint32_t askedAt;
@@ -115,14 +117,19 @@ static void onNotify(uint16_t handle, os_mbuf* om) {
   if (!listening || ble_hs_mbuf_to_flat(om, d, sizeof d, &n)) return;
   if (handle == source) {
     AncsEvent e;
-    if (!parseAncsEvent(d, n, e) || !e.worthIt || waitingCount == sizeof waiting / sizeof waiting[0]) return;
-    waiting[waitingCount++] = {e.uid, e.call};
+    if (!parseAncsEvent(d, n, e) || !(e.worthIt || e.quiet) || waitingCount == sizeof waiting / sizeof waiting[0]) return;
+    waiting[waitingCount++] = {e.uid, e.call, e.quiet};
     askNext();
   } else if (handle == data && asking) {
     AncsReply::Result r = reply.feed(d, n);
     if (r == AncsReply::More) return;
-    char text[256];
-    size_t len = r == AncsReply::Done ? reply.text(text, sizeof text) : 0;
+    char title[ANCS_TITLE + 1], text[256];
+    PhoneHealth numbers;
+    if (r == AncsReply::Done) {
+      reply.parts(title, sizeof title, text, sizeof text);
+      if (parsePhoneHealth(title, text, numbers)) { healthFromPhone(numbers); next(); return; }   // for the watch, not for the eyes
+    }
+    size_t len = r == AncsReply::Done && !waiting[0].quiet ? reply.text(text, sizeof text) : 0;
     if (len) netShowNotice(waiting[0].call ? 2 : 1, text, len);
     next();
   }

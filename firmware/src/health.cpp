@@ -1,5 +1,7 @@
 #include "health.h"
 
+#include "health_sync.h"
+
 #include <LilyGoLib.h>
 #include <Preferences.h>
 #include <esp_system.h>
@@ -13,6 +15,8 @@ constexpr time_t TIME_IS_REAL = 1782864000;       // the same limit as main.cpp
 
 static Health health;
 static Record saved;
+static PhoneHealth savedPhone;
+static QueueHandle_t fromPhone;
 static bool sensorOk, raiseOk, raiseOn = true, raised;
 static uint32_t total, events, saveAt;
 
@@ -34,9 +38,11 @@ static void onActivity(uint8_t, const uint8_t* data, uint32_t size, uint64_t*, v
 static void onRaise(uint8_t, const uint8_t*, uint32_t, uint64_t*, void*) { raised = true; ++events; }
 
 static void save() {
-  if (!memcmp(&saved, &health.record(), sizeof saved)) return;
+  bool phone = memcmp(&savedPhone, &health.phone(), sizeof savedPhone);
+  if (!phone && !memcmp(&saved, &health.record(), sizeof saved)) return;
   Preferences p;
   if (!p.begin(SPACE, false)) return;
+  if (phone && p.putBytes("iphone", &health.phone(), sizeof savedPhone) == sizeof savedPhone) savedPhone = health.phone();
   if (p.putBytes("dados", &health.record(), sizeof(Record)) == sizeof(Record)) saved = health.record();
   p.end();
 }
@@ -45,12 +51,17 @@ static bool enable(uint8_t id, SensorDataParseCallback callback) {
   return instance.sensor.onResultEvent(id, callback) && instance.sensor.configure(id, 1.0f, 0);
 }
 
+void healthFromPhone(const PhoneHealth& numbers) { if (fromPhone) xQueueOverwrite(fromPhone, &numbers); }
+
 void healthBegin() {
+  fromPhone = xQueueCreate(1, sizeof(PhoneHealth));
   Preferences p;
   if (p.begin(SPACE, true)) {
     uint8_t kept[64];                          // may be longer than Record: older versions kept more at the end
     Record r;
     if (p.getBytes("dados", kept, sizeof kept) >= sizeof r) { memcpy(&r, kept, sizeof r); health.restore(r); saved = health.record(); }
+    PhoneHealth heard;
+    if (p.getBytesLength("iphone") == sizeof heard && p.getBytes("iphone", &heard, sizeof heard) == sizeof heard) { health.restore(heard); savedPhone = heard; }
     health.profile.height = p.getUShort("altura", health.profile.height);
     health.profile.weight = p.getUShort("peso", health.profile.weight);
     health.profile.goal = p.getUShort("meta", health.profile.goal);
@@ -83,6 +94,8 @@ void healthLoop(uint32_t now) {
   }
   health.tick(today());
   health.count(total);
+  PhoneHealth heard;
+  if (fromPhone && xQueueReceive(fromPhone, &heard, 0)) { health.hear(heard, (uint32_t)time(nullptr)); saveAt = now; }
   if ((int32_t)(now - saveAt) >= 0) { saveAt = now + SAVE_MS; save(); }
 }
 
@@ -117,6 +130,7 @@ void healthErase() {
   Preferences p;
   if (p.begin(SPACE, false)) { p.clear(); p.end(); }
   saved = health.record();
+  savedPhone = health.phone();
 }
 
 void healthReport(Print& out) {
@@ -125,6 +139,8 @@ void healthReport(Print& out) {
   out.printf("sensor_movimento=%s\npassos=%u\nmetros=%u\nkcal=%u\naltura=%u\npeso=%u\nmeta=%u\nlevantar=%s\n",
              sensorOk ? "sim" : "nao", (unsigned)r.steps, (unsigned)health.meters(), (unsigned)health.kcal(),
              health.profile.height, health.profile.weight, health.profile.goal, !raiseOk ? "indisponivel" : raiseOn ? "sim" : "nao");
+  bool phone = health.fromPhone();
+  out.printf("saude_iphone=%u\ntreino=%d\n", phone ? (unsigned)health.phone().at : 0, phone ? (int)health.phone().workout : -1);
   out.print("semana=");
   for (int i = 5; i >= 0; --i) out.printf("%u,", (unsigned)r.before[i]);
   out.printf("%u\nmovimento=%s\neventos_sensor=%u\n", (unsigned)r.steps, MOTION[(int)health.motion], (unsigned)events);

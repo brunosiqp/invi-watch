@@ -10,6 +10,7 @@
 #include "device.h"
 #include "diary.h"
 #include "health.h"
+#include "health_sync.h"
 #include "net.h"
 #include "picture.h"
 
@@ -146,6 +147,12 @@ static void run(const String& line) {
   else if (cmd == "tela") Serial.printf("tela=%s\n", deviceScreen());
   else if (cmd == "gesto") ok = deviceGesture(rest);
   else if (cmd == "diario") diaryPrint(Serial, (uint32_t)strtoul(rest.c_str(), nullptr, 10));
+  else if (cmd == "saude") {         // the same text the iPhone's shortcut sends, over the cable
+    String text;
+    watch::PhoneHealth numbers;
+    ok = fromHex(rest, text) && watch::parsePhoneHealth("Invi Saude", text.c_str(), numbers);
+    if (ok) healthFromPhone(numbers);
+  }
   else if (cmd == "sensores") healthSensors(Serial);
   else if (cmd == "bluetooth" && rest == "estado") bleReport(Serial);
   else if (cmd == "bluetooth") ok = rest == "parear" ? blePair() : rest == "esquecer" && bleForget();
