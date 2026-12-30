@@ -13,6 +13,7 @@
 #include "health_sync.h"
 #include "net.h"
 #include "picture.h"
+#include "sound.h"
 
 Settings settings;
 static const char* const SPACE = "invi";
@@ -100,6 +101,7 @@ static void info() {
   healthReport(Serial);
   Serial.printf("imagem=%s\nimagem_fraca=%s\n", pictureOn(PICTURE_USUAL) ? "sim" : "nao", pictureOn(PICTURE_LOW) ? "sim" : "nao");
   animationReport(Serial);
+  Serial.printf("som=%s\nsom_ms=%u\ntocando=%s\n", soundOn() ? "sim" : "nao", (unsigned)soundMs(), audioPlaying() ? "sim" : "nao");
   for (int i = 0; i < 6; ++i) Serial.printf("pausa_%s=%u\n", deviceStalls()[i].part, (unsigned)deviceStalls()[i].ms);
   Serial.printf("memoria_livre=%u\nmemoria_minima=%u\npsram_livre=%u\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getFreePsram());
@@ -138,6 +140,7 @@ static void run(const String& line) {
     delay(200);
     ESP.restart();
   } else if (cmd == "tom") audioTestTone();
+  else if (cmd == "som") { ok = soundOn(); soundPlay(); }
   else if (cmd == "microfone") ok = audioTestMic(Serial);
   else if (cmd == "assinatura") ok = netTestSignature();
   else if (cmd == "atualizar") netCheckUpdateNow();

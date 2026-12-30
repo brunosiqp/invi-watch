@@ -30,7 +30,7 @@ static void player(void*) {
     if (discard) {
       while (xStreamBufferReceive(queue, mono, sizeof mono, 0)) {}
       discard = false;
-      got = 0;
+      continue;            // what comes next starts at once; if nothing comes, the turn below closes the speaker
     }
     if (!got) {
       if (!active) continue;
@@ -83,6 +83,8 @@ bool audioPlaying() { return active || xStreamBufferBytesAvailable(queue) > 0; }
 void audioStop() {
   if (audioPlaying()) discard = true;
 }
+
+bool audioStopping() { return discard; }
 
 float audioLevel() { return level; }
 

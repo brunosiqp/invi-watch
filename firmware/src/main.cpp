@@ -8,6 +8,7 @@
 //   diary.cpp      battery and use every few minutes, kept in flash
 //   picture.cpp    the person's own pictures for the idle screen
 //   animation.cpp  their animations, played when a picture is touched
+//   sound.cpp      and their sound, played with the animation
 //   ble.cpp        Bluetooth pairing with the iPhone and its notifications
 //   settings.cpp   what is stored in flash, and the USB console
 //   lib/watchproto protocol, conversation, updates and navigation, with host tests
@@ -29,6 +30,7 @@
 #include "net.h"
 #include "picture.h"
 #include "settings.h"
+#include "sound.h"
 
 using namespace watch;
 
@@ -180,8 +182,8 @@ static bool animate(uint32_t now) {
   PictureSlot slot = view.low && pictureOn(PICTURE_LOW) ? PICTURE_LOW : PICTURE_USUAL;   // the same choice as uiUpdate
   bool there = view.screen == Screen::Picture && !view.notice && slot == shown;
   shown = slot;                                                    // the battery changed the picture: that stops it
-  if (view.plays != played) { played = view.plays; if (there) animationStart(slot, now); }
-  if (!there) animationStop();
+  if (view.plays != played) { played = view.plays; if (there) { animationStart(slot, now); soundPlay(); } }
+  if (!there) { animationStop(); soundStop(); }
   bool playing = animationTurn(now);
   if (before && !playing) lv_obj_invalidate(lv_screen_active());   // back to the still picture, with the hour
   return before = playing;
@@ -269,6 +271,7 @@ void setup() {
   uiBegin();
   uiPictures(pictureLoad(PICTURE_USUAL), pictureLoad(PICTURE_LOW));
   animationBegin();
+  soundBegin();
   uiUpdate(View(), snap, power, UiClock(), millis(), 0, FIRMWARE_VERSION);
   lv_refr_now(nullptr);
   instance.setBrightness(BRIGHTNESS);

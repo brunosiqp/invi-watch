@@ -8,6 +8,7 @@
 O trabalho na memória do relógio é do esptool, que roda como um programa à parte.
 """
 
+import array
 import hashlib
 import json
 import os
@@ -38,6 +39,9 @@ NVS, OTADATA, APP0, APP_SIZE = 0x9000, 0xE000, 0x10000, 0x400000
 PICTURE, PICTURE_LOW, SCREEN = 0x810000, 0x880000, (410, 502)
 # E a animação de cada uma. A hora fica neste pedaço da tela (x, y, x, y), que o relógio escreve por cima.
 ANIMATION, ANIMATION_LOW, ANIMATION_SIZE, HOUR = 0x8F0000, 0xBF0000, 0x300000, (120, 18, 290, 66)
+
+# O som que toca com a animação: s16le, um canal, 16 kHz (firmware/src/sound.cpp). Antes dele fica o diário, em 0xEF0000.
+SOUND, SOUND_RATE, SOUND_SECONDS = 0xF00000, 16000, 10
 
 
 class FlashError(Exception):
@@ -185,6 +189,42 @@ def picture(path):
     except (OSError, Image.DecompressionBombError):
         raise FlashError("não consegui abrir essa imagem") from None
     return pack_picture(sheet.tobytes())
+
+
+def pack_sound(pcm):
+    """O som no formato que firmware/src/sound.cpp lê."""
+    if not pcm or len(pcm) % 2 or len(pcm) > SOUND_RATE * 2 * SOUND_SECONDS:
+        raise FlashError(f"o som precisa ter até {SOUND_SECONDS} segundos")
+    return struct.pack("<8sII", b"INVISOM1", len(pcm), zlib.crc32(pcm)) + pcm
+
+
+def first_sound(pcm):
+    """Tira o silêncio do começo, para o som entrar junto com a animação. De um arquivo longo, com vários sons
+    seguidos, fica só o primeiro: até o primeiro silêncio de meio segundo."""
+    step = SOUND_RATE // 100 * 2                                       # 10 ms
+    parts = [array.array("h", pcm[i:i + step]) for i in range(0, len(pcm) - step + 1, step)]
+    peaks = [max(max(p), -min(p)) for p in parts]
+    floor = max(peaks, default=0) / 50
+    loud = [i for i, peak in enumerate(peaks) if peak > floor]
+    if not loud or max(peaks) < 100:
+        raise FlashError("esse arquivo está em silêncio")
+    end = loud[-1]
+    if len(peaks) > SOUND_SECONDS * 100:
+        end = next((a for a, b in zip(loud, loud[1:]) if b - a >= 50), end)
+    return pcm[max(loud[0] - 1, 0) * step:(end + 6) * step][:SOUND_RATE * 2 * SOUND_SECONDS]
+
+
+def sound(path):
+    """Um arquivo de som da pessoa (WAV, MP3, FLAC ou OGG)."""
+    try:
+        import miniaudio
+    except ImportError:
+        raise FlashError("falta o miniaudio: pip install miniaudio") from None
+    try:
+        found = miniaudio.decode_file(str(path), miniaudio.SampleFormat.SIGNED16, 1, SOUND_RATE)
+    except (miniaudio.MiniaudioError, OSError):
+        raise FlashError("não consegui abrir esse som. Use WAV, MP3, FLAC ou OGG.") from None
+    return pack_sound(first_sound(found.samples.tobytes()))
 
 
 def check_backup(path):

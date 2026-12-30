@@ -7,7 +7,7 @@
 Usa os mesmos comandos de setup_watch.py e grava firmware com watch_flash.py. Senhas e tokens vão direto
 para o relógio: o programa não guarda nem mostra nenhum deles.
 
-Precisa de pyserial, esptool, cryptography e pillow (pip install pyserial esptool cryptography pillow).
+Precisa de pyserial, esptool, cryptography, pillow e miniaudio (pip install pyserial esptool cryptography pillow miniaudio).
 """
 
 import argparse
@@ -61,7 +61,7 @@ class DemoWatch:
                          "bateria=82", "carregando=sim", "cabo=sim", "anotacoes=170", f"hora={int(time.time())}", "memoria_livre=182000",
                          "sensor_movimento=sim", "passos=6482", "metros=4563", "kcal=233", f"altura={v['altura']}",
                          f"peso={v['peso']}", f"meta={v['meta']}", f"levantar={'sim' if v['levantar'] == '1' else 'nao'}",
-                         "semana=3120,9204,7015,1200,8450,5333,6482", "movimento=andando", "imagem=nao", "imagem_fraca=nao", "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
+                         "semana=3120,9204,7015,1200,8450,5333,6482", "movimento=andando", "imagem=nao", "imagem_fraca=nao", "som=nao", "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
                          *(f"{name}={self.presses}" for name in ("toques", "botao_lateral", "botao_liga"))]
             self.presses += 1
         elif cmd == "redes":
@@ -543,6 +543,23 @@ class App:
             self.link.wait_back()
         self.flash("Tirando as imagens", action, "A tela da hora voltou ao normal.")
 
+    def put_sound(self):
+        name = filedialog.askopenfilename(title="Som da animação", filetypes=[("Som", "*.wav *.mp3 *.flac *.ogg")])
+        if not name:
+            return
+
+        def action(flasher):
+            flasher.write([(wf.SOUND, wf.sound(name))])
+            if self.link.wait_back().get("som") != "sim":
+                raise sw.WatchError("o relógio voltou sem o som. Tente de novo.")
+        self.flash("Gravando o som", action, "Som gravado. Ele toca junto com a animação, a cada toque.")
+
+    def remove_sound(self):
+        def action(flasher):
+            flasher.write([(wf.SOUND, wf.blank(0x1000))])
+            self.link.wait_back()
+        self.flash("Tirando o som", action, "A animação voltou a ser muda.")
+
     def show_red(self):
         def job():
             self.link.console.command("gesto bateria 15")
@@ -791,7 +808,7 @@ class App:
                             f"Versão {r['version']}" + ("" if newer else " (o relógio já está nela ou em uma mais nova)")
                             + (f"\n{r['notes']}" if r.get("notes") else ""))
         self.local.configure(text="Instalar pela primeira vez" if cable and not ours else "Gravar o que compilei")
-        allow = {"picture": "imagem" in s, "has_picture": s.get("imagem") == "sim", "ours": ours, "cable": cable, "always": True, "newer": ours and newer,
+        allow = {"picture": "imagem" in s, "has_picture": s.get("imagem") == "sim", "sound": "som" in s, "has_sound": s.get("som") == "sim", "ours": ours, "cable": cable, "always": True, "newer": ours and newer,
                  "backup": cable and not ours and not self.backup.exists(), "restore": cable and wf.check_backup(self.backup)}
         for button, need in self.buttons:
             button.configure(state="normal" if allow[need] and not self.busy else "disabled")
@@ -907,8 +924,17 @@ class App:
         self.button(row, "Ver em vermelho", self.show_red, need="picture").pack(side="left", padx=10)
         self.label(p, "A hora fica em cima da imagem. Sem toque, a tela apaga em 2 minutos.", MUTED, 9).grid(
             row=5, column=1, columnspan=2, sticky="w", padx=16, pady=4)
+        self.label(p, "Som da animação").grid(row=6, column=0, sticky="w", pady=(20, 0))
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=6, column=1, columnspan=2, sticky="w", padx=16, pady=(20, 0))
+        self.button(row, "Pôr um som", self.put_sound, need="sound").pack(side="left")
+        self.button(row, "Ouvir", lambda: self.do("Tocando", lambda: self.link.console.command("som"), lambda _: "Tocou no relógio."),
+                    need="has_sound").pack(side="left", padx=10)
+        self.button(row, "Tirar", self.remove_sound, need="has_sound").pack(side="left")
+        self.label(p, "Toca a cada toque na imagem, no volume da voz. De um arquivo longo, usa só o primeiro som.", MUTED, 9).grid(
+            row=7, column=1, columnspan=2, sticky="w", padx=16, pady=4)
         self.button(p, "Reiniciar o relógio", lambda: self.do("Reiniciando", self.restart, lambda _: "O relógio voltou.")
-                    ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(28, 0))
+                    ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(28, 0))
 
         p = self.tab("Saúde")
         self.label(p, "Passos", GREEN, 11).grid(row=0, column=0, sticky="w")

@@ -109,7 +109,9 @@ class FlashTest(unittest.TestCase):
         spare, end = table["spare"][0], table["spare"][0] + int(table["spare"][1], 0)
         self.assertEqual((spare, wf.PICTURE_LOW - spare, wf.ANIMATION - spare), (wf.PICTURE, 0x70000, 0xE0000))  # picture.cpp, animation.cpp
         self.assertEqual(wf.ANIMATION_LOW, wf.ANIMATION + wf.ANIMATION_SIZE)
-        self.assertLessEqual(wf.ANIMATION_LOW + wf.ANIMATION_SIZE, end)
+        diary = wf.ANIMATION_LOW + wf.ANIMATION_SIZE                     # 64 KB, firmware/src/diary.cpp
+        self.assertEqual((diary - spare, wf.SOUND - spare), (0x6E0000, 0x6F0000))
+        self.assertLessEqual(wf.SOUND + 16 + wf.SOUND_RATE * 2 * wf.SOUND_SECONDS, end)
 
     def test_errors_say_what_to_do(self):
         with self.assertRaisesRegex(wf.FlashError, "Segure BOOT"):
@@ -338,6 +340,46 @@ class PcWifiTest(unittest.TestCase):
         for auth, protected, message in (("WPA2", None, "usuário"), ("WPA2PSK", "true", "não liberou"), ("WPA2PSK", None, "não liberou")):
             with self.assertRaisesRegex(pc_wifi.WifiError, message):
                 self.profile(auth, protected)
+
+
+class SoundTest(unittest.TestCase):
+    def tone(self, seconds, level=8000):
+        return struct.pack(f"<{int(seconds * 16000)}h", *(level if i // 20 % 2 else -level for i in range(int(seconds * 16000))))
+
+    def test_as_the_firmware_reads_it(self):
+        data = wf.pack_sound(b"\x01\x02" * 100)
+        self.assertEqual(struct.unpack("<8sII", data[:16]), (b"INVISOM1", 200, zlib.crc32(b"\x01\x02" * 100)))
+        for bad in (b"", b"123", bytes(16000 * 2 * 10 + 2)):
+            with self.assertRaises(wf.FlashError):
+                wf.pack_sound(bad)
+
+    def test_only_the_first_sound_and_no_wait_at_the_start(self):
+        quiet = bytes(32000)
+        def seconds(pcm):
+            return len(wf.first_sound(pcm)) / 32000
+        self.assertAlmostEqual(seconds(quiet + self.tone(2) + quiet), 2, delta=0.08)
+        self.assertAlmostEqual(seconds(quiet + self.tone(1) + quiet[:16000 - 640] + self.tone(1) + quiet), 2.48, delta=0.08)   # short: whole
+        many = b"".join(quiet + self.tone(1.5) for _ in range(6))
+        self.assertAlmostEqual(seconds(many), 1.5, delta=0.08)
+        self.assertEqual(seconds(self.tone(14)), 10)
+        with self.assertRaisesRegex(wf.FlashError, "silêncio"):
+            wf.first_sound(quiet)
+
+    def test_reads_a_file(self):
+        try:
+            import miniaudio  # noqa: F401
+        except ImportError:
+            self.skipTest("no miniaudio here")
+        import wave
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "som.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setparams((2, 2, 44100, 0, "NONE", ""))
+                w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (9000 if i // 50 % 2 else -9000 for i in range(44100))))
+            self.assertAlmostEqual((len(wf.sound(path)) - 16) / 32000, 1, delta=0.08)
+            path.write_bytes(b"isto nao e som")
+            with self.assertRaisesRegex(wf.FlashError, "WAV, MP3"):
+                wf.sound(path)
 
 
 class PictureTest(unittest.TestCase):
