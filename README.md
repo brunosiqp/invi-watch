@@ -22,6 +22,7 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | Desktop program: status, settings, tests and updates over USB (`tools/watch_app.py`) | Done, used with the real watch |
 | Step counter, a picture of your own on the idle screen, red clock on low battery | Work on the device; step accuracy still to be measured |
 | HTML animations of your own on the idle and low battery screens (`tools/watch_animation.py`) | Works on the device at about 24 frames per second |
+| Battery and use diary, every 5 minutes for a week, drawn by the desktop program | Works on the device; a full day off the cable still to be read |
 | Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 
 ## How it works

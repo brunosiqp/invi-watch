@@ -8,6 +8,7 @@
 #include "../../lib/watchproto/ancs.h"
 #include "../../lib/watchproto/app.h"
 #include "../../lib/watchproto/frames.h"
+#include "../../lib/watchproto/journal.h"
 #include "../../lib/watchproto/mic.h"
 #include "golden.h"
 
@@ -783,6 +784,52 @@ static void testIphoneNotifications() {
   bad.begin(0); CHECK(bad.feed(flood.data(), flood.size()) == AncsReply::Bad);
 }
 
+// Flash as it really is: a write only clears bits, and only a whole sector can be erased.
+struct FakeFlash {
+  std::vector<uint8_t> d = std::vector<uint8_t>(65536, 0xFF);
+  size_t cut = 1000;      // bytes that still reach the flash when the power goes away
+  int erased = 0;
+  bool read(size_t at, void* to, size_t n) { memcpy(to, &d[at], n); return true; }
+  bool write(size_t at, const void* from, size_t n) {
+    for (size_t i = 0; i < n && i < cut; ++i) d[at + i] &= ((const uint8_t*)from)[i];
+    return n <= cut;
+  }
+  bool erase(size_t at) { memset(&d[at], 0xFF, 4096); ++erased; return true; }
+};
+
+static void testJournal() {
+  using J = Journal<FakeFlash>;
+  FakeFlash flash;
+  auto all = [&](uint32_t after) {
+    std::vector<JournalEntry> v;
+    J j(flash);
+    j.begin();
+    j.each(after, [&](const JournalEntry& e) { v.push_back(e); });
+    return v;
+  };
+  JournalEntry e;
+  CHECK(all(0).empty());
+  { J j(flash); j.begin(); CHECK(j.last() == 0); for (int i = 1; i <= 3; ++i) { e.steps = (uint16_t)i; CHECK(j.append(e)); } CHECK(j.last() == 3); }
+  CHECK(all(0).size() == 3 && all(0)[2].steps == 3 && all(2).size() == 1);
+
+  // The battery dies in the middle of the 4th: it is lost alone, and the next start goes on after it.
+  { J j(flash); j.begin(); flash.cut = 10; e.steps = 4; CHECK(!j.append(e)); flash.cut = 1000; }
+  CHECK(all(0).size() == 3);
+  { J j(flash); j.begin(); e.steps = 5; CHECK(j.append(e)); CHECK(j.last() == 4); }
+  CHECK(all(0).size() == 4 && all(3)[0].steps == 5);
+
+  // Round the ring twice, restarting now and then: always the latest ones, in order, without a gap.
+  flash.erased = 0;
+  for (int n = 0; n < 4200;) { J j(flash); j.begin(); for (int i = 0; i < 100; ++i, ++n) { e.steps = (uint16_t)n; CHECK(j.append(e)); } }
+  auto v = all(0);
+  CHECK(v.size() >= J::SLOTS - J::SECTOR && v.back().steps == 4199);
+  for (size_t i = 1; i < v.size(); ++i) CHECK(v[i].seq == v[i - 1].seq + 1);
+  CHECK(flash.erased <= 34);                       // one erase per 128 entries: the flash lasts for centuries
+
+  flash.d[J::ENTRY * 20 + 5] ^= 1;                 // one flipped bit: that entry is refused, not believed
+  CHECK(all(0).size() == v.size() - 1);
+}
+
 int main() {
   testPairingScreen();
   testWifiWithoutGateway();
@@ -792,6 +839,7 @@ int main() {
   testAnimationAsked();
   testAnimationFile();
   testHealth();
+  testJournal();
   testIphoneNotifications();
   testMicFilter();
   testNavigation();

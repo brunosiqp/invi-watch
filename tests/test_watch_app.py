@@ -233,6 +233,18 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.link.demo.values["altura"], "182")             # all or nothing
         self.assertEqual(watch_app.health_text({}), "—")                     # an older firmware
 
+    def test_diary_is_read_and_drawn(self):
+        self.until(lambda: self.app.diary.entries)
+        self.until(lambda: self.app.chart.run)
+        self.assertEqual(len(self.app.diary.entries), 170)
+        self.assertIn("a bateria foi de 100% para 4%", self.app.use["text"])
+        chart = self.app.chart
+        chart.winfo_width, chart.winfo_height = lambda: 600, lambda: 260
+        chart.draw()
+        chart.point_at(300)
+        self.assertTrue(chart.find_withtag("mouse"))
+        self.assertEqual(self.app.read_diary(170), 0)                        # nothing twice
+
     def test_touch_and_buttons(self):
         self.assertIn("respondem", self.act(self.app.test_presses))
 
@@ -267,6 +279,40 @@ class WindowTest(unittest.TestCase):
         self.app.refresh()
         state = self.buttons()
         self.assertEqual((state["Instalar pela primeira vez"], state["Mostrar"]), ("normal", "disabled"))
+
+
+class DiaryTest(unittest.TestCase):
+    NOON = 1798635600
+
+    def line(self, seq, minutes, percent, flags=0, lit=30, reason=0):
+        return f"diario={seq},{self.NOON + minutes * 60},3900,{percent},{flags},300,{lit},2,1,1,500,300,{reason}"
+
+    def test_a_day_off_the_cable(self):
+        import watch_diary as wd
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logs" / "diario.csv"
+            d = wd.Diary(path)
+            lines = [self.line(1, 0, 100, wd.CABLE, 300), self.line(2, 5, 100, 0, 300)]
+            lines += [self.line(2 + i, 5 + i * 5, 100 - i) for i in range(1, 25)]
+            lines += [self.line(27, 130, 75, wd.STARTED, reason=9), self.line(28, 200, 75, wd.CABLE)]
+            self.assertEqual(d.add(lines), 28)
+            self.assertEqual(d.add(lines), 0)
+            text = wd.summary(d.off_cable())
+            self.assertIn("2h05 fora do cabo: a bateria foi de 100% para 75%", text)
+            self.assertIn("cerca de 8 horas", text)
+            self.assertIn("50 toques", text)                  # what happened on the cable does not count
+            self.assertIn("Reiniciou 1 vez: a energia caiu", text)
+
+            again = wd.Diary(path)                            # it is all in the file, and asks only for what is new
+            self.assertEqual(again.entries, d.entries)
+            self.assertEqual((again.after(40), again.after(3)), (28, 0))   # 3: the area of the watch was erased
+
+    def test_without_use_yet(self):
+        import watch_diary as wd
+        d = wd.Diary()
+        self.assertIn("Ainda não há uso", wd.summary(d.off_cable()))
+        d.add(["diario=1,0,3900,80,0,300,0,0,0,0,0,0,1"])     # the clock was not set: no place in time
+        self.assertEqual(d.off_cable(), [])
 
 
 class PcWifiTest(unittest.TestCase):

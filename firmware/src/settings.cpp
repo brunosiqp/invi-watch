@@ -2,11 +2,13 @@
 
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_system.h>
 
 #include "animation.h"
 #include "audio.h"
 #include "ble.h"
 #include "device.h"
+#include "diary.h"
 #include "health.h"
 #include "net.h"
 #include "picture.h"
@@ -87,6 +89,9 @@ static void info() {
   }
   const watch::Power& power = devicePower();
   Serial.printf("bateria=%d\ncarregando=%s\nhora=%lld\n", power.percent, power.charging ? "sim" : "nao", (long long)time(nullptr));
+  Serial.printf("partes_sem_uso=%s\n", deviceUnusedOff() ? "desligadas" : "ligadas");
+  Serial.printf("cabo=%s\nligado_ha=%lu\nmotivo=%d\nanotacoes=%u\n", deviceOnCable() ? "sim" : "nao", millis() / 1000,
+                (int)esp_reset_reason(), (unsigned)diaryLast());
   const Presses& n = devicePresses();
   Serial.printf("toques=%u\nbotao_lateral=%u\nbotao_liga=%u\navisos=%u\n", (unsigned)n.touch, (unsigned)n.side,
                 (unsigned)n.power, (unsigned)n.notices);
@@ -140,6 +145,7 @@ static void run(const String& line) {
   else if (cmd == "cores") deviceShowColors();
   else if (cmd == "tela") Serial.printf("tela=%s\n", deviceScreen());
   else if (cmd == "gesto") ok = deviceGesture(rest);
+  else if (cmd == "diario") diaryPrint(Serial, (uint32_t)strtoul(rest.c_str(), nullptr, 10));
   else if (cmd == "sensores") healthSensors(Serial);
   else if (cmd == "bluetooth" && rest == "estado") bleReport(Serial);
   else if (cmd == "bluetooth") ok = rest == "parear" ? blePair() : rest == "esquecer" && bleForget();

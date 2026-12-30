@@ -13,6 +13,7 @@ Precisa de pyserial, esptool, cryptography e pillow (pip install pyserial esptoo
 import argparse
 import base64
 import math
+import os
 import queue
 import struct
 import sys
@@ -28,12 +29,15 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 import pc_wifi  # noqa: E402
 import setup_watch as sw  # noqa: E402
+import watch_diary as diary  # noqa: E402
 import watch_flash as wf  # noqa: E402
 from watchgw.updates import parse_version  # noqa: E402
 
 BACKUP = ROOT / "fabrica-t-watch-ultra.bin"
+DIARY = ROOT / "logs" / "diario-do-relogio.csv"
 BG, PANEL, LINE, INK, MUTED, GREEN, GOLD, RED = ("#04070b", "#0b1118", "#1b2733", "#e6f1f7", "#8aa0b0",
                                                  "#16c60c", "#ffc45a", "#ff6b6b")
+BLUE = "#3987e5"
 POLL_MS = 4000
 
 
@@ -54,7 +58,7 @@ class DemoWatch:
                          "versao_nova=nenhuma", "dispositivo=pulso-01", f"gateway={v['host']}:{v['port']}{v['path']}",
                          f"token={'sim' if v['token'] else 'nao'}", "certificado=publico", f"volume={v['volume']}",
                          f"microfone={v['mic']}", *(f"rede{i}={v[f'ssid{i}'].encode().hex()}" for i in (1, 2, 3)),
-                         "bateria=82", "carregando=sim", f"hora={int(time.time())}", "memoria_livre=182000",
+                         "bateria=82", "carregando=sim", "cabo=sim", "anotacoes=170", f"hora={int(time.time())}", "memoria_livre=182000",
                          "sensor_movimento=sim", "passos=6482", "metros=4563", "kcal=233", f"altura={v['altura']}",
                          f"peso={v['peso']}", f"meta={v['meta']}", f"levantar={'sim' if v['levantar'] == '1' else 'nao'}",
                          "semana=3120,9204,7015,1200,8450,5333,6482", "movimento=andando", "imagem=nao", "imagem_fraca=nao", "memoria_minima=91000", f"bluetooth={self.bluetooth}", "avisos_iphone=nao",
@@ -73,6 +77,12 @@ class DemoWatch:
             self.bluetooth = "pareando" if rest == "parear" else "desligado"
         elif cmd == "internet":
             self.out.append("internet=ok 640 ms")
+        elif cmd == "diario":
+            first = int(time.time()) // 300 * 300 - 170 * 300
+            for i in range(int(rest) + 1, 171):
+                asleep = 20 < i < 110
+                self.out.append(f"diario={i},{first + i * 300},{4150 - i * 5},{100 - i * 100 // 176},{0 if i < 170 else 1},300,"
+                                f"{0 if asleep else 20 + i * 37 % 90},{0 if asleep else i % 4},{i % 2},{i % 3},{i * 30},280,0")
         elif cmd not in ("assinatura", "tom", "atualizar", "hora", "aviso", "reiniciar", "apagar", "vibrar", "cores"):
             self.out.append("erro: comando ou valor invalido")
             return
@@ -290,9 +300,102 @@ class Meter(tk.Frame):
             self.after(30, self.step)
 
 
+class DiaryChart(tk.Canvas):
+    """A bateria no tempo e, embaixo, os minutos de tela acesa em cada hora. Passe o mouse para ver os números."""
+
+    def __init__(self, parent, px):
+        super().__init__(parent, bg=PANEL, highlightthickness=0, width=px(560), height=px(250))
+        self.px, self.run, self.points, self.columns = px, [], [], []
+        self.bind("<Configure>", lambda _: self.draw())
+        self.bind("<Motion>", lambda event: self.point_at(event.x))
+        self.bind("<Leave>", lambda _: self.delete("mouse"))
+
+    def show(self, run):
+        self.run = run
+        self.draw()
+
+    def text(self, x, y, text, anchor, color=MUTED, **more):
+        return self.create_text(x, y, text=text, anchor=anchor, fill=color, font=("Segoe UI", 9), **more)
+
+    def draw(self):
+        self.delete("all")
+        self.points, self.columns = [], []
+        run, px = self.run, self.px
+        if len(run) < 2 or run[-1].time <= run[0].time:
+            return
+        start, end = run[0].time, run[-1].time
+        left, right, bottom = px(44), self.winfo_width() - px(44), self.winfo_height() - px(20)
+        top, middle, base = px(24), round(bottom * 0.60), bottom        # a bateria em cima, a tela embaixo
+        self.area = left, right, top, base
+        self.at = lambda t: left + (right - left) * (t - start) / (end - start)
+        step = next((h for h in (1, 2, 3, 6, 12, 24) if (end - start) / 3600 / h <= 8), 48) * 3600
+        midnight = start - (time.localtime(start).tm_hour * 3600 + time.localtime(start).tm_min * 60 + time.localtime(start).tm_sec)
+
+        self.text(0, 0, "Bateria", "nw", INK)
+        height = lambda percent: middle - (middle - top) * percent / 100
+        for percent in (0, 50, 100):
+            self.create_line(left, height(percent), right, height(percent), fill=LINE)
+            self.text(left - px(8), height(percent), f"{percent}%", "e")
+        good = [e for e in run if e.percent >= 0]
+        self.points = [(self.at(e.time), height(e.percent), e) for e in good]
+        line = []
+        for i, (x, y, e) in enumerate(self.points):
+            if i and e.time - good[i - 1].time > diary.GAP:             # desligado: a linha não inventa o meio
+                self.trace(line)
+                line = []
+            line += [x, y]
+        self.trace(line)
+        if self.points:
+            x, y, e = self.points[-1]
+            r = px(4)
+            self.create_oval(x - r, y - r, x + r, y + r, fill=GREEN, outline=PANEL, width=px(2))
+            self.text(x + px(8), y, f"{e.percent}%", "w", INK)
+
+        self.text(0, middle + px(16), "Tela acesa, em minutos por hora", "nw", INK)
+        hours = diary.lit_by_hour(run)
+        most = max(5, *(m for _, m in hours))
+        roof = middle + px(42)
+        for value in (0, most):
+            y = base - (base - roof) * value / most
+            self.create_line(left, y, right, y, fill=LINE)
+            self.text(left - px(8), y, f"{value:.0f}", "e")
+        for hour, minutes in hours:
+            a, b = max(self.at(hour), left), min(self.at(hour + 3600), right)
+            half = min(px(24), b - a - px(2)) / 2
+            if minutes and half > 0:
+                self.create_rectangle((a + b) / 2 - half, base - max((base - roof) * minutes / most, 1), (a + b) / 2 + half, base, fill=BLUE, width=0)
+            self.columns.append((a, b, hour, minutes))
+        mark = midnight
+        while mark <= end:
+            if mark >= start:
+                self.text(self.at(mark), base + px(4), time.strftime("%Hh", time.localtime(mark)), "n")
+            mark += step
+
+    def trace(self, line):
+        if len(line) >= 4:
+            self.create_line(*line, fill=GREEN, width=self.px(2), capstyle="round", joinstyle="round")
+
+    def point_at(self, mouse):
+        self.delete("mouse")
+        if not self.points:
+            return
+        left, right, top, base = self.area
+        x, y, e = min(self.points, key=lambda p: abs(p[0] - mouse))
+        minutes = next((m for a, b, _, m in self.columns if a <= x <= b), 0)
+        self.create_line(x, top, x, base, fill=MUTED, tags="mouse")
+        text = (f"{time.strftime('%d/%m %H:%M', time.localtime(e.time))}   {e.percent}%   {e.millivolts / 1000:.2f} V\n".replace(".", ",")
+                + f"nesta hora, {minutes:.0f} min de tela acesa")
+        near_right = x > (left + right) / 2
+        label = self.text(x + self.px(-10 if near_right else 10), top + self.px(4), text, "ne" if near_right else "nw", INK, tags="mouse")
+        a, b, c, d = self.bbox(label)
+        self.create_rectangle(a - self.px(6), b - self.px(4), c + self.px(6), d + self.px(4), fill=LINE, width=0, tags="mouse")
+        self.tag_raise(label)
+
+
 class App:
-    def __init__(self, root, link, tokens="", person="", backup=BACKUP):
+    def __init__(self, root, link, tokens="", person="", backup=BACKUP, notes=None):
         self.root, self.link, self.backup = root, link, Path(backup)
+        self.diary, self.diary_seen = diary.Diary(notes), None
         self.jobs, self.results = queue.Queue(), queue.Queue()
         self.busy, self.state, self.release, self.networks = None, None, None, []
         self.clock_set = False
@@ -357,10 +460,33 @@ class App:
                 self.jobs.put((lambda: self.link.console.command(f"hora {int(time.time())}"), lambda *_: None))
             if state is None:
                 self.clock_set = False
+            newest = (self.state or {}).get("anotacoes")
+            if newest and newest != self.diary_seen:
+                self.diary_seen = newest
+                self.jobs.put((lambda: self.read_diary(int(newest)), self.show_diary))
         self.jobs.put((self.link.state, done))
 
     def progress(self, fraction):
         self.results.put((lambda value, _: self.bar(value), fraction, None))
+
+    # ---- Diário de bateria e uso.
+    def read_diary(self, newest):
+        return self.diary.add(self.link.console.command(f"diario {self.diary.after(newest)}", timeout=30))
+
+    def show_diary(self, _=None, error=None):
+        if error:
+            self.diary_seen = None        # tenta de novo na próxima olhada
+            return
+        run = self.diary.off_cable()
+        self.use.configure(text=diary.summary(run))
+        self.chart.show(run)
+
+    def open_diary(self):
+        path = self.diary.path
+        if not path or not path.exists():
+            self.say("Ainda não há anotações guardadas neste computador.", GOLD)
+        else:
+            os.startfile(path)            # no programa de planilhas da pessoa
 
     # ---- Ações.
     def restart(self, value=None):
@@ -797,6 +923,21 @@ class App:
                    "O relógio não tem sensor de batimentos nem de oxigênio.", MUTED, 9
                    ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(16, 0))
 
+        p = self.tab("Bateria")
+        p.columnconfigure(0, weight=1)
+        p.rowconfigure(2, weight=1)
+        self.label(p, "Última vez fora do cabo", GREEN, 11).grid(row=0, column=0, sticky="w")
+        self.use = self.label(p, "", INK, 10, wraplength=self.px(560))
+        self.use.grid(row=1, column=0, sticky="w", pady=(8, 14))
+        self.chart = DiaryChart(p, self.px)
+        self.chart.grid(row=2, column=0, sticky="nsew")
+        row = tk.Frame(p, bg=PANEL)
+        row.grid(row=3, column=0, sticky="ew", pady=(14, 0))
+        self.button(row, "Abrir a planilha", self.open_diary, need="always").pack(side="left")
+        self.label(row, "O relógio anota a cada 5 minutos e guarda uma semana.\nConectou o cabo, as anotações vêm para cá.", MUTED, 9
+                   ).pack(side="left", padx=16)
+        self.show_diary()
+
         p = self.tab("Conexão")
         self.password, self.url, self.cert, self.tokens, self.person, self.token = (tk.StringVar() for _ in range(6))
         self.tokens.set(tokens)
@@ -900,7 +1041,7 @@ def main(argv=None):
         import ctypes
         ctypes.windll.user32.SetProcessDPIAware()
     root = tk.Tk()
-    App(root, Link(args.port, args.demo), args.tokens, args.person)
+    App(root, Link(args.port, args.demo), args.tokens, args.person, notes=None if args.demo else DIARY)
     root.mainloop()
 
 

@@ -5,6 +5,7 @@
 //   net.cpp        Wi-Fi, gateway, updates (own task, core 0)
 //   audio.cpp      microphone and speaker
 //   health.cpp     steps and "raise to look"
+//   diary.cpp      battery and use every few minutes, kept in flash
 //   picture.cpp    the person's own pictures for the idle screen
 //   animation.cpp  their animations, played when a picture is touched
 //   ble.cpp        Bluetooth pairing with the iPhone and its notifications
@@ -14,6 +15,7 @@
 #include <Arduino.h>
 #include <LV_Helper.h>
 #include <LilyGoLib.h>
+#include <SPI.h>
 #include <app.h>
 #include <sys/time.h>
 #include <watchui.h>
@@ -22,6 +24,7 @@
 #include "audio.h"
 #include "ble.h"
 #include "device.h"
+#include "diary.h"
 #include "health.h"
 #include "net.h"
 #include "picture.h"
@@ -43,7 +46,7 @@ static Power power;
 static int pretendPercent;  // a test over the cable, for two minutes: 0 = the real battery
 static uint32_t pretendUntil, powerNext;
 static lv_indev_t* touch;
-static bool bootPressed, powerPressed, screenOn = true;
+static bool bootPressed, powerPressed, onCable, screenOn = true;
 static Presses presses;
 
 static void onEvent(const DeviceEvent& e, void*) {
@@ -85,6 +88,7 @@ static void readPower(uint32_t now) {
   float percent = instance.getBatteryPercent();
   power.percent = percent >= 0 && percent <= 100 ? (int)percent : -1;
   power.charging = instance.isCharging();
+  onCable = instance.isAdapterConnected();
   if ((int32_t)(now - pretendUntil) >= 0) pretendPercent = 0;
   if (pretendPercent) { power.percent = pretendPercent; power.charging = false; }
 }
@@ -113,6 +117,7 @@ static void mark(int part) {
 const Stall* deviceStalls() { return stalls; }
 
 const Power& devicePower() { return power; }
+bool deviceOnCable() { return onCable; }
 const Presses& devicePresses() { return presses; }
 void deviceVibrate() { vibrate(47); }
 
@@ -230,6 +235,20 @@ static void feel(Screen screen) {
   before = screen;
 }
 
+// begin() powers every part of the board, and skipping its start leaves it on: the GPS alone searches for satellites all day.
+static void cutUnused() {
+  for (PowerCtrlChannel part : {POWER_GPS, POWER_RADIO, POWER_NFC, POWER_SD_CARD}) instance.powerControl(part, false);
+  SPI.end();                         // only those parts use this bus; the screen has its own
+  const uint8_t pins[] = {NFC_CS, LORA_CS, LORA_RST, SD_CS, GPS_TX, GPS_RX};
+  for (uint8_t pin : pins) pinMode(pin, INPUT);   // a high pin would keep feeding them
+}
+
+bool deviceUnusedOff() {               // asked to the power chip itself
+  for (auto part : {AXP2101Channel::CH_BLDO1, AXP2101Channel::CH_ALDO3, AXP2101Channel::CH_DLDO1, AXP2101Channel::CH_ALDO1})
+    if (instance.pmic.getChannel()->isEnabled(part)) return false;
+  return true;
+}
+
 void setup() {
   Serial.setRxBufferSize(4096);      // a pinned certificate arrives as one long line
   Serial.setTxBufferSize(4096);      // the default 256 bytes lose text in the longer answers
@@ -239,6 +258,7 @@ void setup() {
   LilyGoDeviceInitOptions o = instance.getDefaultInitOptions();
   o.initFatfs = o.initNfc = o.initGps = o.initRadio = o.initSd = o.initSensor = false;  // unused here: saves battery; the motion chip starts in healthBegin()
   instance.begin(o);
+  cutUnused();
   beginLvglHelper(instance);
   for (lv_indev_t* i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
     if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) touch = i;
@@ -253,6 +273,7 @@ void setup() {
   lv_refr_now(nullptr);
   instance.setBrightness(BRIGHTNESS);
   healthBegin();
+  diaryBegin();
 
   audioBegin();
   netBegin();
@@ -281,7 +302,7 @@ void loop() {
   readTouch(now);
   if (bootPressed) { bootPressed = false; app.button(now, snap); }
   if (powerPressed) { powerPressed = false; app.powerKey(now); }
-  if (healthRaised()) app.raise(now);
+  if (healthRaised()) { ++presses.raises; app.raise(now); }
   netCommand(app.take());
   mark(4);
 
@@ -291,6 +312,7 @@ void loop() {
   if (!playing) uiUpdate(view, snap, power, readClock(now), now, audioLevel(), FIRMWARE_VERSION);
   lv_timer_handler();
   if (view.screen == Screen::Sleep) screenPower(false);
+  diaryLoop(now, snap, screenOn, onCable);
   mark(5);
   delay(playing ? 1 : screenOn ? 5 : 40);
 }
