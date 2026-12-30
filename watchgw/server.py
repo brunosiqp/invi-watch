@@ -135,6 +135,9 @@ class WatchServer:
                     log.info("update result from %s: %s %s", person, "ok" if ok else "failed", text)
                     if self.on_update:
                         self.on_update(person, text, ok)
+                elif frame.type == FrameType.PING:   # idle watch: stay connected, and tell it we are here
+                    async with wlock:
+                        await self._send(writer, Frame(FrameType.PING))
                 elif frame.type == FrameType.FEEDBACK:
                     positive, run_id = parse_feedback(frame)
                     self.gateway.thumbs(credential, run_id, positive)

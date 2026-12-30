@@ -1,51 +1,60 @@
 # O relógio com um iPhone 16e
 
-Decisão em aberto: **como o relógio chega ao gateway quando está fora do escritório**. Nada disso foi
-testado: o relógio ainda não chegou.
+O relógio usa o iPhone de dois jeitos, e nenhum precisa de aplicativo:
 
-## O ponto de partida
-
-O relógio é um cliente Wi-Fi (ESP32-S3). Ele **não** pareia com o iPhone como um Apple Watch. O iPhone
-entra como uma **rede**: o relógio conecta no Wi-Fi do iPhone (Compartilhamento de Internet) e fala
-com o gateway pela internet. Não precisa de aplicativo no iPhone.
+- **Wi-Fi (Acesso Pessoal):** a internet do relógio, para falar com o gateway e se atualizar.
+- **Bluetooth:** os avisos do iPhone no pulso. Não leva internet: o relógio só tem Bluetooth de baixo consumo,
+  e o iPhone não compartilha a rede por ele.
 
 ```
-relógio ──Wi-Fi──> Compartilhar Internet do iPhone ──4G/5G──> internet ──> gateway ──> Invi
+relógio ──Wi-Fi 2,4 GHz──> iPhone (Acesso Pessoal) ──4G/5G──> Cloudflare ──> gateway ──> Invi
+                                                   └────────> GitHub Releases (atualizações)
 ```
 
-## O que isso exige
+## Preparar o iPhone (uma vez)
 
-1. **Ligar o Compartilhamento de Internet** no iPhone e ativar *Maximizar Compatibilidade*: o
-   ESP32-S3 só usa Wi-Fi de 2,4 GHz e o iPhone, por padrão, pode oferecer só 5 GHz.
-2. **O gateway precisa ser alcançável de fora.** Hoje ele escuta uma porta TCP com TLS na rede da
-   Inventti. Opções:
+1. **Ajustes > Acesso Pessoal**: ligue *Permitir Acesso a Outros*.
+2. Ligue **Maximizar Compatibilidade**. Sem isso o iPhone pode usar só 5 GHz, que o relógio não enxerga.
+3. Confira a senha do Wi-Fi nessa mesma tela.
+4. Com essa tela **aberta**, rode no computador `python tools/setup_watch.py wifi` e escolha a rede. O nome
+   vem do próprio relógio, então acentos e o apóstrofo de "iPhone de D’Ávila" não dão problema.
 
-| Opção | Como | Prós | Contras |
-|---|---|---|---|
-| A. VPN até o escritório | WireGuard no relógio | gateway continua interno | WireGuard no ESP32 é possível, mas é mais firmware para provar; mais bateria |
-| B. Cloudflare (já aprovado) | gateway atrás de um Tunnel, relógio fala **WebSocket sobre HTTPS** (`wss`) levando os mesmos frames | sem porta aberta, certificado público, já aprovado | TCP puro **não** passa pelo Tunnel: precisa de um adaptador `wss` no gateway e no relógio (ainda não existe); o certificado fixado vira cadeia de CA pública |
-| C. Gateway numa VM com IP público | mesmo TCP+TLS de hoje | nenhuma mudança de código | expõe uma porta na internet; o cérebro precisa ser alcançado de lá |
+O relógio guarda até 3 redes (iPhone, casa, escritório) e entra na mais forte que encontrar.
 
-**Recomendação: B.** Usa o que já foi aprovado e não abre porta. O custo é um adaptador de transporte:
-o formato dos frames não muda (`docs/PROTOCOL.md`), só o "cano" por onde passam. Nada disso é feito
-antes de você decidir.
+## Parear o Bluetooth
 
-## Limites reais do iPhone
+1. Relógio no USB, `python tools/watch_app.py`, aba **iPhone**, *Parear iPhone*.
+2. No iPhone: **Ajustes > Bluetooth** e toque em **Invi Watch**.
+3. Em até 30 segundos, digite no iPhone o código de 6 números que aparece no relógio, e aceite receber as notificações.
 
-- O iOS desliga o Compartilhamento de Internet depois de um tempo sem aparelhos conectados e o
-  relógio não consegue religá-lo. Na prática: **ligar o hotspot antes de usar** ou deixar a tela do
-  iPhone acesa. Se isso incomodar, a saída é Wi-Fi de casa/escritório + hotspot como reserva.
-- **Bluetooth direto** (relógio ↔ iPhone sem Wi-Fi) exigiria um **aplicativo iOS próprio**, com as
-  limitações do iOS para apps em segundo plano e conta de desenvolvedor Apple. Fica como plano B.
-- A bateria sofre mais no hotspot (iPhone e relógio). Medir no aparelho.
+Quem consegue conectar:
 
-## Decisão: Cloudflare
+- Fora dos 2 minutos de pareamento, abertos só pelo cabo, o relógio não aparece para ninguém. Antes do primeiro
+  pareamento o Bluetooth fica desligado.
+- O código é sorteado a cada tentativa. Três erros fecham o pareamento.
+- Depois de pareado, ele se anuncia sem nome, só para o iPhone dele reencontrar, e derruba quem não prova ser esse
+  iPhone. Só um fica pareado: um novo substitui o anterior.
 
-Escolhida a opção B. O adaptador `wss` do gateway **está pronto e testado** (`watchgw/websocket.py`);
-o passo a passo está em `docs/CLOUDFLARE.md`.
+Se o Invi Watch não aparecer na lista, espere 30 segundos com a tela aberta: ele alterna dois formatos de anúncio.
+Para trocar de iPhone, use *Esquecer iPhone* no programa e *Esquecer Este Dispositivo* no iPhone.
 
-## O que falta
+Os textos dos avisos vão do iPhone para a tela do relógio e não passam pelo gateway nem ficam gravados.
 
-1. Cliente `wss` no relógio, com certificado por CA pública no lugar do fixado (só na bancada).
-2. Limite de tentativas de token no gateway e, se quiser, Cloudflare Access, antes de expor.
-3. `docs/INSTALL.md`: passo a passo de conectar o relógio no hotspot.
+## No dia a dia
+
+- O iPhone **para de anunciar o hotspot** depois de um tempo sem ninguém conectado, e o relógio não
+  consegue religá-lo. Se aparecer SEM CONEXÃO: abra Ajustes > Acesso Pessoal, espere uns segundos e
+  toque na tela do relógio.
+- Conectado, o relógio fala com o gateway a cada 45 s, o que deve manter o hotspot ligado (a confirmar no aparelho).
+- Se o sinal cair, ele reconecta sozinho, procurando cada vez mais espaçado (de 3 s até 1 min).
+- Dados: uma pergunta falada usa menos de 1 MB; uma atualização, alguns MB.
+
+## Caminho até o gateway
+
+Fora do escritório o caminho é a Cloudflare ([CLOUDFLARE.md](CLOUDFLARE.md)): o relógio abre
+`wss://seu-endereco/watch`, confere o certificado público e manda o token da pessoa. Na rede local ele
+também aceita TLS direto com o certificado do gateway fixado ([INSTALL.md](INSTALL.md)).
+
+## Ainda a medir no aparelho
+
+Alcance do hotspot, tempo de reconexão quando o iPhone dorme e o gasto de bateria dos dois.

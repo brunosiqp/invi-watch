@@ -1,55 +1,114 @@
-# First day with the watch
+# Primeiro dia com o relógio
 
-Goal: go from a box to a first spoken question and a spoken answer, one verified step at a
-time, never writing a layer on top of one that has not been checked.
+O firmware já está escrito, compila para a placa e foi testado no PC até onde dá sem o aparelho (veja
+o fim da página). Aqui ficam só os passos que precisam do relógio, na ordem. Pare no primeiro que não passar.
 
-## What public sources say about the hardware (to confirm on the device)
+## Preparar o computador (uma vez)
 
-| Item | Source says | Status |
-|---|---|---|
-| MCU, memory | ESP32-S3, 16 MB flash, 8 MB PSRAM | Confirm with `esp_chip_info` and the flash size at boot |
-| Microphone and speaker | A microphone and an amplified speaker | **Confirm both work**; codec and amplifier part numbers are not in the sources |
-| Display | AMOLED, 410x502. Size listed as 2.06" or 2.01" depending on the source | Cosmetic; confirm the resolution |
-| Radio | Wi-Fi and BLE (ESP32-S3), LoRa SX1262, GNSS, NFC | Only Wi-Fi is needed for this project |
-| Battery | 1,100 mAh, IP65 | Measure real drain (step 7) |
-| Software | Official library LilyGoLib (PlatformIO, Arduino, ESP-IDF) with drivers and examples | Start from its board environment and its factory test |
+```powershell
+pip install platformio
+```
 
-Sources: the [LILYGO wiki](https://wiki.lilygo.cc/get_started/en/Wearable/T-Watch-Ultra/T-Watch-Ultra.html),
-the [LilyGoLib repository](https://github.com/Xinyuan-LilyGO/LilyGoLib) (its hardware notes list
-the pin map) and [CNX Software](https://www.cnx-software.com/2026/04/20/lilygo-t-watch-ultra-an-ip65-rated-esp32-s3-smartwatch-with-2-01-inch-amoled-lora-and-gnss/).
-Pin numbers must come from the manufacturer's repository, never from memory.
+No Windows sem administrador, escolha uma pasta curta para o compilador. A padrão cria caminhos
+maiores do que o Windows aceita e a instalação falha com `WindowsLongPathError`:
 
-## Checklist
+```powershell
+[Environment]::SetEnvironmentVariable("PLATFORMIO_CORE_DIR", "C:\pio", "User")
+```
 
-Do these in order. Each step has a pass criterion; stop at the first failure.
+Abra um terminal novo e compile. A primeira vez baixa cerca de 2 GB e, num notebook com antivírus, pode levar mais
+de meia hora. Depois, mudar o código e compilar de novo leva poucos minutos.
 
-1. **Unbox and flash the vendor example.** Build and flash one official LilyGoLib example
-   (display or factory test). *Pass:* it runs and the screen shows something.
-2. **Our environment builds for the board.** Replace the placeholder `platformio.ini` with the
-   LilyGoLib board environment, keeping `-Ilib/watchproto`. *Pass:* `firmware/src/main.cpp`
-   compiles and flashes (it only prints on serial).
-3. **Microphone alone.** Capture 5 s of PCM s16le 16 kHz mono and write it to the PC over
-   serial or Wi-Fi as a WAV. *Pass:* you can play the WAV and understand your own voice, and
-   `tools/bench_voice.py`-style transcription gets it right.
-4. **Speaker alone.** Play a 1 kHz tone, then 3 s of speech PCM from the gateway
-   (`tools/talk.py` shows how the PC side sounds). *Pass:* clean audio, no stutter, volume usable.
-5. **Wi-Fi and TLS.** Connect to the gateway with the pinned certificate (`tools/make_dev_cert.py`)
-   and send `HELLO` (`watch::encodeHello`). *Pass:* a wrong token gets `ERROR access denied`,
-   a right one stays connected; a wrong certificate is refused.
-6. **Wire the conversation.** Implement `WatchIo` in `firmware/src/main.cpp` with the pieces
-   from steps 3 to 5 and trigger with a touch or button. *Pass:* the `Session` state machine
-   runs a full question: screen shows the text, speaker plays the answer, thumbs reach the queue.
-7. **Measure.** Time from end of speech to first sound; battery drain over one hour idle and one
-   hour of 10 questions. Record the numbers in the project notes.
+```powershell
+pio run -d firmware
+```
 
-## Targets (proposals, adjust after measuring)
+## Pelo programa (o jeito mais simples)
 
-- End of speech to first audible answer: under 6 s with a fast brain.
-- Idle with the screen off and Wi-Fi on: at least one working day on one charge.
-- No stutter in playback for a 10 s answer.
+Com o firmware compilado e o relógio no USB:
 
-## If something does not match
+```powershell
+python tools/watch_app.py
+```
 
-If the microphone or speaker turn out different from what the sources say, change
-`docs/PROTOCOL.md` first (audio format is the contract), regenerate the golden vectors
-(`python tools/gen_golden.py`) and only then touch the code.
+Na aba **Atualização**, *Instalar pela primeira vez* guarda uma cópia completa do que veio de fábrica e só então
+grava. Depois, **Testes** cobre o passo 3, **Conexão** o passo 4 e **iPhone** o pareamento do Bluetooth. Em **Conexão**,
+*Usar a rede deste computador* passa ao relógio o Wi-Fi em que o computador está, com a senha que o Windows já guarda
+(ela não é mostrada). Para conhecer o programa sem o relógio, use `--demo`.
+Os passos abaixo fazem o mesmo pela linha de comando.
+
+## 1. Guardar o que veio de fábrica
+
+Ligue o relógio no USB com um cabo **de dados**. Se ele não aparecer como porta COM, entre no modo de
+gravação: segure BOOT, aperte e solte RST, solte BOOT.
+
+```powershell
+python -m esptool --chip esp32s3 read-flash 0 0x1000000 fabrica-t-watch-ultra.bin
+```
+
+*Passou:* arquivo de 16.777.216 bytes. Para voltar tudo como era: `python -m esptool --chip esp32s3 write-flash 0 fabrica-t-watch-ultra.bin`.
+
+## 2. Gravar o firmware
+
+```powershell
+pio run -d firmware -t upload
+```
+
+*Passou:* a tela mostra INVI e depois "Este relógio ainda não foi configurado". Se a tela ficar preta,
+aperte RST uma vez.
+
+## 3. Testar as peças
+
+```powershell
+python tools/setup_watch.py test
+```
+
+Confere a assinatura das atualizações no próprio chip, toca um apito e grava 3 s do microfone num WAV.
+Se o microfone sair baixo ou estourado: `python tools/setup_watch.py volume --mic 20` (padrão 18, de 0 a 40 dB).
+
+*Passou:* as três linhas ok e dá para entender sua voz no WAV. O programa tem mais: cores da tela, toque e botões,
+vibração, internet (diz se a rede troca os certificados) e memória.
+
+## 4. Wi-Fi e gateway
+
+No iPhone, prepare o hotspot como em [IPHONE.md](IPHONE.md) e deixe a tela Acesso Pessoal aberta.
+
+```powershell
+python tools/setup_watch.py wifi
+```
+
+```powershell
+python tools/setup_watch.py gateway --url wss://relogio.seudominio.com/watch --tokens CAMINHO\tokens.json --person bruno
+```
+
+*Passou:* `python tools/setup_watch.py info` mostra `wifi=sim` e `conectado=sim`.
+
+## 5. Primeira pergunta
+
+Dois toques abrem o Invi, um toque começa a gravar (ele vibra), outro toque envia. *Passou:* o texto
+aparece, a voz sai inteira e o 👍/👎 chega na fila de revisão.
+
+## 6. Atualização pelo GitHub
+
+Publique uma versão de teste ([UPDATES.md](UPDATES.md)) e rode `python tools/setup_watch.py update`.
+*Passou:* o relógio pergunta, instala, reinicia e o `info` mostra a versão nova sem "(em teste)".
+
+## 7. Medir
+
+Tempo entre o fim da fala e o primeiro som; bateria em 1 h parado e em 1 h com 10 perguntas; alcance do
+hotspot. Metas: menos de 6 s com cérebro rápido, um dia de trabalho por carga, voz de 10 s sem falhas.
+
+## O que só o aparelho prova
+
+Compilar não prova estes pontos. Se algo der errado, comece por aqui:
+
+| Ponto | Onde ajustar |
+|---|---|
+| Tela volta a acender depois de dormir | `screenPower` em `firmware/src/main.cpp` |
+| Toque alinhado com o desenho e com a tela apagada | `readTouch` em `main.cpp` |
+| Volume da voz e ganho do microfone | `setup_watch.py volume` |
+| Intensidade da vibração | `vibrate` em `main.cpp` |
+| Hora certa depois de desligar | `clockFromRtc` em `main.cpp` |
+| Consumo de bateria | `CLOCK_TO_SLEEP_MS` em `app.h`, brilho em `main.cpp` |
+| Memória livre com a conexão segura e o Bluetooth juntos | `setup_watch.py info` (`memoria_minima`) |
+| iPhone lista o relógio e aceita o código | `ADV_PAIRING` em `firmware/src/ble.cpp` |

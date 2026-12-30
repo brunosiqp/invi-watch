@@ -25,7 +25,10 @@
 
 ## Security model
 
-- Transport: TLS, with the watch pinning the gateway certificate (no public CA involved).
+- Transport: always TLS. On the local network the watch pins the gateway certificate; through Cloudflare and
+  for GitHub it checks the public certificate authorities.
+- Nothing secret is compiled in: the firmware is public. Wi-Fi passwords and the token live only in the
+  watch's flash, written over USB. Someone holding the watch could read them, so revoke the token if it is lost.
 - Identity: one token per person, stored only as a SHA-256 hash (`watchgw/auth.py`); revocable.
 - Unauthenticated connections get one `ERROR` and are closed before any audio is accepted.
 - Limits: 5 s to say HELLO, 30 s of audio per utterance, idle timeout. See PROTOCOL.md.
@@ -33,11 +36,15 @@
 
 ## Firmware layout
 
-`firmware/lib/watchproto/` has no hardware or Arduino dependency: the frame codec and parser
-(`protocol.h`) and the conversation state machine (`session.h`), which talks to hardware only
-through the `Io` interface. `firmware/test/host/` tests them on a PC against golden bytes
-generated from the Python protocol. Only `firmware/src/main.cpp` (the `WatchIo` class) is left
-for the device.
+| Folder | What | Checked by |
+|---|---|---|
+| `lib/watchproto` | frames, WebSocket, conversation (`session.h`), updates (`update.h`), navigation (`app.h`) | `tools/run_firmware_tests.py`, `tools/run_e2e_tests.py` |
+| `lib/watchui` | drawing with LVGL | `tools/render_screens.py` writes a PNG of every screen |
+| `src` | hardware: `main.cpp` (screen, touch, battery), `net.cpp` (Wi-Fi, gateway, GitHub), `audio.cpp`, `settings.cpp` (stored settings, USB console) | builds in CI; behaviour only on the device |
+
+The libraries know nothing of Arduino, so the code tested on the PC is the code that runs on the watch.
+Three tasks: the Arduino loop owns the screen and the I2C bus, `net` owns every connection, `player`
+owns the speaker. They exchange a snapshot (network to screen) and commands (screen to network).
 
 ## Latency budget (the main risk)
 
@@ -46,13 +53,7 @@ question (transcription about 1.35 s with `base`, synthesis the rest), before th
 The brain's time adds to that, so the brain should answer in seconds, with short answers and a
 model already loaded.
 
-## Open questions
-
-- Trigger: touch, wake word or hardware button.
-- Transport: raw TLS socket or WebSocket.
-- Audio return: stream PCM chunks (lower latency) or one WAV.
-
 ## Spoken commands
 
-Some utterances should not reach the brain. A Command(name, phrases, run) matches only when the whole utterance equals one of its phrases (lowercase, no accents or punctuation), so real questions are never hijacked. Built in: epeat (says the last answer again, kept in memory only). Plug your own through Gateway(commands=[...]), for example a status report. Commands are traced by name, never by what was said.
+Some utterances should not reach the brain. A Command(name, phrases, run) matches only when the whole utterance equals one of its phrases (lowercase, no accents or punctuation), so real questions are never hijacked. Built in: `repeat` (says the last answer again, kept in memory only). Plug your own through Gateway(commands=[...]), for example a status report. Commands are traced by name, never by what was said.
 

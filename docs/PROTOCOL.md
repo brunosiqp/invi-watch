@@ -19,6 +19,7 @@ A frame is `type (1 byte) | payload length (4 bytes, big endian) | payload`. Max
 | UPDATE_CHUNK | 12 | gateway -> watch | firmware bytes, at most 8,192 per frame |
 | UPDATE_END | 13 | gateway -> watch | the release signature (ECDSA P-256, DER) |
 | UPDATE_RESULT | 14 | watch -> gateway | 1 byte (1 installed, 0 failed) + version or reason |
+| PING | 15 | watch -> gateway, echoed back | empty. Proves the link is alive and resets the idle timeout |
 
 Updates (`docs/UPDATES.md`): `UPDATE_OFFER`, the person taps, `UPDATE_ACCEPT`, `UPDATE_CHUNK`*,
 `UPDATE_END`, then the watch checks size, SHA-256 and the signature itself, installs, sends
@@ -26,6 +27,10 @@ Updates (`docs/UPDATES.md`): `UPDATE_OFFER`, the person taps, `UPDATE_ACCEPT`, `
 
 Flow: `HELLO`, then `AUDIO`* and `AUDIO_END`; the gateway answers `TEXT`, `AUDIO_REPLY`* and
 `DONE` (or `ERROR`). After `DONE`, the watch may send `FEEDBACK` with that run id.
+
+Keeping the link: the watch sends `PING` right after `HELLO` (the echo tells it the credential was
+accepted) and then every 45 s while idle. If nothing at all arrives for 100 s it drops the connection and
+connects again. After an `ERROR` before that first echo it waits 2 minutes, so it never locks itself out.
 
 Limits the reference server enforces (and the firmware relies on): `HELLO` within 5 s of
 connecting, an utterance of at most 30 s of audio (960,000 bytes), idle connections closed after

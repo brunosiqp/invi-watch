@@ -28,6 +28,7 @@ class FrameType(IntEnum):
     UPDATE_CHUNK = 12   # gateway -> watch: firmware bytes, at most 8192 per frame
     UPDATE_END = 13     # gateway -> watch: the release signature (raw bytes)
     UPDATE_RESULT = 14  # watch -> gateway: 1 byte (1 ok, 0 failed) + utf-8 version or reason
+    PING = 15           # both ways, empty: the watch sends it when idle, the gateway echoes it
     NOTICE = 9       # gateway -> watch, unprompted: 1 byte severity (0 info, 1 warning, 2 critical) + utf-8 text
 
 

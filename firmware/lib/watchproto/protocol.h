@@ -11,19 +11,25 @@ enum FrameType : uint8_t {
   HELLO = 1, AUDIO = 2, AUDIO_END = 3, FEEDBACK = 4,
   TEXT = 5, AUDIO_REPLY = 6, DONE = 7, ERROR = 8, NOTICE = 9,
   // Firmware updates (docs/UPDATES.md)
-  UPDATE_OFFER = 10, UPDATE_ACCEPT = 11, UPDATE_CHUNK = 12, UPDATE_END = 13, UPDATE_RESULT = 14
+  UPDATE_OFFER = 10, UPDATE_ACCEPT = 11, UPDATE_CHUNK = 12, UPDATE_END = 13, UPDATE_RESULT = 14,
+  PING = 15  // either way, empty: keeps an idle link open and proves it is alive
 };
 
 constexpr size_t HEADER_SIZE = 5;  // type (1) + payload length (4, big endian)
 
-// Writes one frame into `out`. Returns the bytes written, or 0 if it does not fit.
-inline size_t encode(uint8_t type, const uint8_t* payload, uint32_t len, uint8_t* out, size_t cap) {
-  if (HEADER_SIZE + (size_t)len > cap) return 0;
+// Writes only the header; the payload already sits (or will be sent) right after it.
+inline void encodeHeader(uint8_t type, uint32_t len, uint8_t* out) {
   out[0] = type;
   out[1] = (uint8_t)(len >> 24);
   out[2] = (uint8_t)(len >> 16);
   out[3] = (uint8_t)(len >> 8);
   out[4] = (uint8_t)len;
+}
+
+// Writes one frame into `out`. Returns the bytes written, or 0 if it does not fit.
+inline size_t encode(uint8_t type, const uint8_t* payload, uint32_t len, uint8_t* out, size_t cap) {
+  if (HEADER_SIZE + (size_t)len > cap) return 0;
+  encodeHeader(type, len, out);
   if (len) memcpy(out + HEADER_SIZE, payload, len);
   return HEADER_SIZE + len;
 }
@@ -82,6 +88,10 @@ class Parser {
   enum Result { NeedMore, GotFrame, Error };
 
   Parser(uint8_t* storage, size_t capacity) : buf_(storage), cap_(capacity) {}
+  void use(uint8_t* storage, size_t capacity) { buf_ = storage; cap_ = capacity; reset(); }
+
+  // Forget a half-received frame. Needed whenever the connection is replaced.
+  void reset() { have_ = 0; got_ = 0; size_ = 0; done_ = false; }
 
   // Consumes bytes from `data`. Returns GotFrame as soon as a frame is complete (the rest stays
   // unconsumed: call again with data + consumed). Error means the stream is broken: close it.
@@ -93,7 +103,7 @@ class Parser {
         hdr_[have_++] = data[consumed++];
         if (have_ == HEADER_SIZE) {
           type_ = hdr_[0];
-          if (type_ < HELLO || type_ > UPDATE_RESULT) return Error;
+          if (type_ < HELLO || type_ > PING) return Error;
           size_ = ((uint32_t)hdr_[1] << 24) | ((uint32_t)hdr_[2] << 16) |
                   ((uint32_t)hdr_[3] << 8) | hdr_[4];
           if (size_ > cap_) return Error;  // bigger than we can hold
@@ -117,7 +127,6 @@ class Parser {
   size_t size() const { return size_; }
 
  private:
-  void reset() { have_ = 0; got_ = 0; size_ = 0; done_ = false; }
   uint8_t* buf_;
   size_t cap_;
   uint8_t hdr_[HEADER_SIZE];

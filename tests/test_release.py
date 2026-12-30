@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +38,18 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
+class ToolsRunFromACheckoutTest(unittest.TestCase):
+    def test_tools_used_by_the_workflows_and_guides_start_without_installing_anything(self):
+        root = Path(__file__).resolve().parent.parent
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        for name in ("release.py", "fetch_release.py", "setup_watch.py", "make_dev_cert.py", "talk.py",
+                     "run_e2e_tests.py", "run_firmware_tests.py", "render_screens.py"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as elsewhere:
+                r = subprocess.run([sys.executable, str(root / "tools" / name), "--help"], cwd=elsewhere, env=env,
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr[-400:])
+
+
 @unittest.skipUnless(HAVE_CRYPTO, "needs the cryptography package")
 class ReleaseTest(unittest.TestCase):
     def test_pack_signs_and_the_watch_side_check_passes_only_for_untouched_data(self):
@@ -53,6 +68,17 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(InvalidSignature):            # different version: signature must not carry over
                 release.verify(key.public_key(), "9.9.9", manifest["size"], manifest["sha256"], sig)
             self.assertIsNotNone(UpdateStore(tmp / "dist").offer_for("1.0.0"))
+
+    def test_release_stops_when_the_watches_do_not_know_the_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            pem, c_array = release.generate_key(tmp / "keys")
+            other, _ = release.generate_key(tmp / "other")
+            header = tmp / "release_key.h"
+            header.write_text("#pragma once\n" + c_array + "\n", encoding="utf-8")
+            release.check_key(release.load_key(pem), header)
+            with self.assertRaises(SystemExit):
+                release.check_key(release.load_key(other), header)
 
 
 if __name__ == "__main__":

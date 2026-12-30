@@ -1,13 +1,12 @@
-﻿# invi-watch
+# invi-watch
 
 An open, self-controlled voice system for the **LILYGO T-Watch Ultra** (ESP32-S3): we own the
 firmware, the protocol and the gateway end to end, with no vendor cloud in the loop.
 
-> Status: everything that does not need the watch works and is tested on a PC: protocol,
-> TLS server, per-person auth, real speech engines, review queue, and the firmware's protocol
-> and conversation logic (built and tested on the host). What has **not** run yet is anything
-> that touches the watch hardware (`WatchIo` in `firmware/src/main.cpp`): the T-Watch Ultra
-> arrives in January 2027.
+> Status: the firmware is written, builds for the T-Watch Ultra and passes every test that can run
+> without the watch, including its own code talking to the real gateway and installing a signed update.
+> It has **not** run on the device yet: [first day with the watch](docs/BRING-UP.md) lists what only
+> the hardware can prove.
 
 | Part | State |
 |---|---|
@@ -15,8 +14,18 @@ firmware, the protocol and the gateway end to end, with no vendor cloud in the l
 | TLS server, per-person tokens (hashed), limits and timeouts | Done, tested |
 | Simulated watch client, real STT/TTS end to end | Done: about 1.9 s per question with speech only; 8 to 19 s with the real local assistant (the brain dominates) |
 | Review queue with append-only decisions and CLI | Done, tested |
-| Firmware protocol and conversation state machine | Done, host tests only |
-| Firmware hardware layer (mic, speaker, display, Wi-Fi/TLS) | Not started: needs the device |
+| Firmware protocol, conversation, navigation and update logic | Done, host tests |
+| Firmware against the real gateway (TCP and WebSocket, signed update) | Done, `tools/run_e2e_tests.py` |
+| Screens (LVGL) | Done, rendered on a PC with `tools/render_screens.py` |
+| Hardware layer (screen, touch, mic, speaker, Wi-Fi, TLS, updates) | Screen, touch, mic, speaker, Wi-Fi and TLS to a public site work on the device; gateway and updates pending |
+| iPhone notifications over Bluetooth, paired with a six-digit code | Paired with an iPhone 16e on the device |
+| Desktop program: status, settings, tests and updates over USB (`tools/watch_app.py`) | Done, used with the real watch |
+| Step counter, a picture of your own on the idle screen, red clock on low battery | Work on the device; step accuracy still to be measured |
+| A sound of your own, played with the animation (WAV, MP3, FLAC or OGG) | Works on the device |
+| Steps, distance, calories and workout minutes from the iPhone's Health app, through a shortcut ([docs/SAUDE-IPHONE.md](docs/SAUDE-IPHONE.md)) | Tested over the cable; with the iPhone pending |
+| HTML animations of your own on the idle and low battery screens (`tools/watch_animation.py`) | Works on the device at about 24 frames per second |
+| Battery and use diary, every 5 minutes for a week, drawn by the desktop program | Works on the device; a full day off the cable still to be read |
+| Updates from GitHub Releases, asked on the watch | Written; signing and checks tested, install on the device pending |
 
 ## How it works
 
@@ -42,6 +51,8 @@ Docs: [install](docs/INSTALL.md), [updates over the air](docs/UPDATES.md), [with
 ```
 python -m unittest discover -s tests -t .
 python tools/run_firmware_tests.py --cxx g++     # C++ host tests (any C++11 compiler)
+python tools/run_e2e_tests.py --mbedtls ../mbedtls   # the firmware's code against the real gateway
+pio run -d firmware                              # build for the watch
 python tools/make_dev_cert.py certs/             # self-signed certificate the watch will pin
 python -m watchgw.review DATA_DIR list           # review what people taught by voice
 ```

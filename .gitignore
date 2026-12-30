@@ -19,6 +19,7 @@ vozes/
 *.key
 certs/
 *.pem
+keys/
 
-# Watch settings with secrets
-firmware/include/config.h
+# Output of tools/render_screens.py
+screens/

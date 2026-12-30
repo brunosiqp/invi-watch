@@ -65,6 +65,13 @@ class WsServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(answer.audio)
         await watch.close()
 
+    async def test_ping_over_websocket(self):
+        watch = self.watch()
+        await watch.connect()
+        await watch.ping(timeout=3)
+        self.assertEqual((await watch.ask(b"x")).text, "ok x")
+        await watch.close()
+
     async def test_wrong_token_is_denied_like_on_tcp(self):
         watch = SimulatedWatch("127.0.0.1", self.port, "w1", "nope", ws_path="/watch")
         await watch.connect()

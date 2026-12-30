@@ -1,3 +1,5 @@
+import asyncio
+import importlib.util
 import shutil
 import ssl
 import sys
@@ -92,7 +94,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await watch.ask(b"x" * 5000)
 
-    @unittest.skipUnless(shutil.which("openssl"), "openssl not available")
+    @unittest.skipUnless(shutil.which("openssl") or importlib.util.find_spec("cryptography"), "openssl not available")
     async def test_tls_with_pinned_certificate(self):
         from make_dev_cert import make_cert
         cert, key = make_cert(self.folder / "certs")
@@ -109,6 +111,35 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
                                   ssl.create_default_context())
         with self.assertRaises(ssl.SSLError):
             await stranger.connect()
+
+    async def test_ping_is_echoed_and_keeps_an_idle_watch_connected(self):
+        port = await self.serve(idle_timeout=0.6)
+        watch = SimulatedWatch("127.0.0.1", port, "w1", self.token)
+        await watch.connect()
+        for _ in range(4):                       # 1.2 s idle in total, twice the limit
+            await asyncio.sleep(0.3)
+            await watch.ping(timeout=2)
+        self.assertEqual((await watch.ask(b"still here")).text, "echo: still here")
+        await asyncio.sleep(1.0)                 # silent: dropped
+        with self.assertRaises((ConnectionError, asyncio.IncompleteReadError)):
+            await watch.ping(timeout=2)
+
+
+class TokenFileTest(unittest.TestCase):
+    def test_a_running_gateway_follows_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tokens.json"
+            running = TokenAuth(path=path)                    # started before anybody had a token
+            token = TokenAuth(path=path).add("person-1")      # another program adds one
+            self.assertEqual(running(token), "person-1")
+            path.write_text("{half", encoding="utf-8")
+            self.assertEqual(running(token), "person-1")      # unreadable: keeps the last good state
+            path.write_text("{}", encoding="utf-8")
+            self.assertIsNone(running(token))                 # revoked by hand
+            again = TokenAuth(path=path).add("person-1")
+            self.assertEqual(running(again), "person-1")
+            path.unlink()
+            self.assertIsNone(running(again))
 
 
 class ReviewTest(unittest.TestCase):

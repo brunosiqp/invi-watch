@@ -1,78 +1,92 @@
-# Atualizações do relógio (OTA)
+# Atualizações do relógio
 
-Quando sai uma versão nova, o relógio avisa, a pessoa toca na tela, ele baixa, confere, instala e
-reinicia sozinho. Ninguém pluga cabo.
+Você lança uma versão no GitHub Releases, o relógio percebe sozinho, pergunta na tela e, com um toque em
+**Instalar**, baixa, confere, instala e reinicia. Sem cabo e sem depender do gateway.
 
 ```
-release (tag vX.Y.Z)  →  GitHub Release  →  gateway (updates/)  →  relógio
- assina e empacota        guarda os 2 arquivos   só entrega arquivos    confere e instala
+git tag v0.2.0  →  GitHub Actions  →  GitHub Release  →  relógio (Wi-Fi do iPhone)
+                   testa, compila,     firmware +         pergunta, confere,
+                   assina, publica     manifest.json      instala, reinicia
 ```
 
 ## Como a pessoa vê
 
-1. O relógio conecta e diz sua versão no HELLO. Se o gateway tem uma versão **mais nova**, manda a oferta.
-2. A tela mostra `ATUALIZAÇÃO vX.Y.Z · toque para instalar` (ver `design/watch-ui.html`, botão "Simular atualização").
-3. Um toque: barra de progresso, `reiniciando…`, e o relógio volta já na versão nova.
-4. Só se oferece com o relógio parado (Idle): nunca no meio de uma conversa. Fechar a oferta não instala nada.
+1. O relógio consulta a última release quando liga e conecta no Wi-Fi, e depois a cada 6 horas.
+2. Se a versão é **mais nova** e ninguém está conversando, ele vibra e mostra a versão, o que mudou e
+   dois botões: **Depois** e **Instalar**.
+3. **Depois**, ou 30 segundos sem tocar: nada é instalado e ele pergunta de novo em 24 horas.
+4. **Instalar**: barra de progresso, conferência da assinatura e reinício já na versão nova.
 
-## Por que não dá para empurrar código ruim
+Se a internet cair no meio, nada muda: a versão atual continua e ele tenta de novo em 30 minutos.
+
+## Lançar uma versão
+
+1. Mude o número em `firmware/VERSION` (ex.: `0.2.0`) e faça o commit.
+2. Crie a tag com uma ou duas frases curtas: **elas aparecem no relógio** (até 160 caracteres).
+3. Envie a tag. O resto é automático (`.github/workflows/release.yml`).
+
+```powershell
+git tag -a v0.2.0 -m "Voz mais alta e bateria durando mais"
+```
+
+```powershell
+git push origin v0.2.0
+```
+
+Não marque a release como *pre-release* no GitHub, nem para uma beta: o relógio procura a "latest", e o GitHub
+não considera pre-releases nela. Para testar a pergunta no relógio, a versão publicada precisa ser maior que a dele.
+
+A release não sai se a tag for diferente de `firmware/VERSION`, se algum teste falhar, se não compilar ou
+se a chave não for a que os relógios conhecem.
+
+## A chave de assinatura (uma vez)
+
+```powershell
+python tools/release.py keygen --out keys
+```
+
+- A parte **pública** vai em `firmware/include/release_key.h` e fica gravada no relógio.
+- A parte **privada** (`keys/release-key.pem`, ignorada pelo git) vira o segredo do repositório:
+
+```powershell
+Get-Content -Raw keys\release-key.pem | gh secret set INVI_WATCH_SIGNING_KEY -R brunosiqp/invi-watch
+```
+
+Guarde uma cópia num cofre de senhas e apague o arquivo. **Sem a chave, só dá para atualizar por cabo**;
+com ela na mão de outra pessoa, essa pessoa consegue fazer firmware que o relógio aceita.
+
+## Por que não entra código ruim
 
 | Defesa | Onde |
 |---|---|
-| Nada instala sem o toque | `Session::acceptUpdate()` |
-| Tamanho e SHA-256 conferidos enquanto baixa | `sha256.h`, no relógio |
-| Assinatura ECDSA P-256 sobre `invi-watch-fw\n{versão}\n{tamanho}\n{sha256}` | o **relógio** confere, com a chave pública gravada no firmware |
-| Gateway invadido ou arquivo trocado | não consegue assinar: o relógio recusa e avisa o gateway (`UPDATE_RESULT` 0) |
-| Versão nova que não liga | volta para a anterior no próximo reinício (rollback do bootloader) |
-| Canal | o mesmo TLS com certificado fixado e token por pessoa |
+| Nada instala sem o toque em Instalar | `app.h`, `net.cpp` |
+| Só versão mais nova; nunca volta para uma antiga | `isNewer`, `update.h` |
+| Tamanho e SHA-256 conferidos enquanto baixa | `Updater`, `update.h` |
+| Assinatura ECDSA P-256 sobre versão, tamanho e SHA-256 | `release_verify.h`, com a chave gravada no relógio |
+| GitHub ou gateway invadido | não tem a chave privada: o relógio recusa |
+| Duas áreas de firmware | a que está rodando nunca é apagada (`firmware/partitions.csv`) |
+| Versão nova que não funciona | só é confirmada depois de conectar de verdade; se não conseguir, o próximo reinício volta para a anterior |
+| Segredos | nenhum no firmware: Wi-Fi e token ficam só na memória do relógio e sobrevivem às atualizações |
 
-A chave **privada** só existe na máquina/segredo do CI que faz o release. Perdeu a chave = só
-reinstalando por cabo. Guarde uma cópia em cofre.
+## Pelo cabo
 
-## Fazer uma release
+`python tools/watch_app.py`, aba **Atualização**: procura a última versão no GitHub, confere tamanho, SHA-256 e
+assinatura com a mesma chave gravada no relógio e grava. Wi-Fi e token continuam no relógio.
 
-Uma vez:
+## Pelo gateway (opcional)
 
-```powershell
-pip install "invi-watch[release]"
-python tools/release.py keygen --out keys/
-```
-
-Ele imprime a chave pública como array C: coloque em `firmware/include/release_key.h` e grave o
-relógio uma vez por cabo. Guarde `keys/release-key.pem` como segredo `INVI_WATCH_SIGNING_KEY` do
-repositório e apague o arquivo local.
-
-A cada versão:
+Numa rede sem acesso ao GitHub, o gateway também pode oferecer a versão:
 
 ```powershell
-git tag v1.2.0; git push origin v1.2.0      # o workflow release.yml compila, assina e publica
+python tools/fetch_release.py brunosiqp/invi-watch --dest updates
 ```
 
-Ou à mão: `python tools/release.py pack firmware.bin --version 1.2.0 --key keys/release-key.pem --notes "Novo visual" --github`
+As mesmas conferências valem. Redes que inspecionam HTTPS (comum em empresas) trocam o certificado do
+GitHub e o relógio recusa a conexão: nelas, use o hotspot ou este caminho.
 
-## Levar a release ao gateway
+## O que está verificado
 
-```powershell
-python tools/fetch_release.py OWNER/REPO --dest updates/    # GITHUB_TOKEN se o repositório for privado
-```
-
-Rode à mão ou num agendador (a cada 10 min). O gateway percebe o `manifest.json` novo sozinho, sem
-reiniciar. Se o arquivo não bater com o manifesto (tamanho/SHA-256), ele **não oferece**.
-
-## Protocolo
-
-`UPDATE_OFFER 10` (gateway→relógio) · `UPDATE_ACCEPT 11` · `UPDATE_CHUNK 12` (≤ 8192 B) ·
-`UPDATE_END 13` (assinatura) · `UPDATE_RESULT 14`. Detalhes em `docs/PROTOCOL.md`.
-
-## O que está verificado e o que não está
-
-- **Verificado por testes** (Python + C++ no CI): oferta só para versão mais nova, relógio antigo sem
-  versão continua funcionando, download em pedaços, SHA-256, rejeição de imagem adulterada, maior ou
-  menor que o anunciado, assinatura recusada, falha de gravação, silêncio do gateway, assinatura
-  gerada em Python e conferida com a mesma mensagem que o relógio monta.
-- **Só se prova no aparelho** (`firmware/src/main.cpp`, tudo `TODO`): gravar na partição OTA,
-  conferir a assinatura com o mbedtls, reiniciar e o rollback automático. Enquanto
-  `verifySignature` não existir ela devolve `false`, ou seja, **atualizar fica impossível, não
-  inseguro**.
-- A partição precisa de duas áreas de app (OTA) e `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`. O relógio
-  tem 16 MB de flash, folga de sobra, mas a tabela de partições é decidida na bancada.
+- **No PC, com o código do relógio:** oferta, download em pedaços, manifesto truncado ou adulterado,
+  arquivo maior, menor ou trocado, assinatura de outra chave, versão alterada depois de assinada, queda no
+  meio, e a instalação completa de uma versão assinada servida pelo gateway real (`tools/run_e2e_tests.py`).
+- **Só no aparelho:** gravar na segunda área, reiniciar nela e a volta automática ([BRING-UP.md](BRING-UP.md), passo 6).

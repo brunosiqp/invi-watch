@@ -34,8 +34,17 @@ subdomínio (`relogio.suaempresa.com.br`) resolve.
    SimulatedWatch("relogio.suaempresa.com.br", 443, "w1", TOKEN,
                   ssl_context=ssl.create_default_context(), ws_path="/watch")
    ```
-6. **No relógio**: `wss://relogio.suaempresa.com.br/watch`, certificado validado pela cadeia pública,
-   no lugar do certificado fixado. O token de cada pessoa continua o mesmo.
+6. **No relógio**, pelo cabo USB:
+   ```powershell
+   python tools/setup_watch.py gateway --url wss://relogio.suaempresa.com.br/watch --tokens CAMINHO\tokens.json --person bruno
+   ```
+   O certificado é conferido pela cadeia pública.
+
+## Só para experimentar, sem conta nem domínio
+
+`cloudflared tunnel --url http://127.0.0.1:8444` cria um endereço `https://algo.trycloudflare.com` na hora. Ele
+muda toda vez (e aí é preciso regravar o endereço no relógio), não tem garantia de funcionamento e fica aberto na
+internet enquanto roda. Serve para a bancada, não para o dia a dia.
 
 ## Segurança: o que muda
 
@@ -64,7 +73,7 @@ subdomínio (`relogio.suaempresa.com.br`) resolve.
 - **Verificado por testes**: handshake (com o exemplo da RFC 6455), pergunta e resposta, token
   errado, aviso empurrado, download de atualização, mensagens fragmentadas, ping/pong, e a recusa
   de quadros sem máscara, de texto e gigantes.
-- **Não verificado**: a passagem real pela Cloudflare (nenhum túnel foi criado), o limite de
-  ociosidade do proxy (o gateway manda ping a cada 25 s por precaução) e o **cliente `wss` no
-  relógio**: no ESP32 será uma biblioteca de WebSocket sobre TLS (a escolher na bancada), levando
-  os mesmos frames.
+- **Verificado com o código do relógio** (`tools/run_e2e_tests.py`): o mesmo cliente WebSocket do firmware contra
+  este gateway, com pergunta, joinha, aviso e atualização assinada.
+- **Não verificado**: a passagem real pela Cloudflare (nenhum túnel foi criado ainda) e o limite de
+  ociosidade do proxy (o gateway manda ping a cada 25 s e o relógio a cada 45 s por precaução).
